@@ -1,0 +1,13 @@
+/build/
+*.o
+*.d
+*.a
+*.dylib
+*.dll
+*.exe
+*.patron/
+.DS_Store
+._*
+*.swp
+*~
+__pycache__/

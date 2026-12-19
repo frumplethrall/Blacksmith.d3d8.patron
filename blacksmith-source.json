@@ -1,0 +1,27 @@
+{
+  "schema": "blacksmith.source.v1",
+  "kind": "patron",
+  "id": "d3d8",
+  "name": "Blacksmith Direct3D 8 Patron",
+  "description": "Native Direct3D 8 to Metal 4 Patron with fixed-function pipeline lowering and a bundled 32-bit d3d8.dll Wine bridge.",
+  "owner": "frumplethrall",
+  "repo": "frumplethrall/Blacksmith.d3d8.patron",
+  "homepage": "https://github.com/frumplethrall/Blacksmith.d3d8.patron",
+  "version": "0.1.0.0",
+  "abi_gen": 4,
+  "min_sdk_version": "0.4.0.0",
+  "provides": [
+    "driver.d3d8",
+    "guest.rpc.d3d8"
+  ],
+  "requires": [],
+  "assets": [
+    {
+      "role": "patron",
+      "filename": "d3d8.patron.zip",
+      "url": "https://github.com/frumplethrall/Blacksmith.d3d8.patron/releases/latest/download/d3d8.patron.zip",
+      "sha256": "",
+      "bytes": 0
+    }
+  ]
+}
