@@ -77,6 +77,20 @@ def _check_sig_params(name: str, head: str, line_no: int) -> list[str]:
     return out
 
 
+def _fn_decl_before_brace(lines: list[str], line_idx: int, raw: str) -> str:
+    prefix = lines[max(0, line_idx - 6):line_idx - 1] + [raw.split("{", 1)[0]]
+    joined = "\n".join(prefix)
+    return joined.rsplit(";", 1)[-1].rsplit("}", 1)[-1].strip()
+
+
+def _is_fn_decl(decl: str) -> bool:
+    if not decl or "(" not in decl:
+        return False
+    if not re.search(r"\)\s*(?:const|noexcept|override|final|\s)*$", decl):
+        return False
+    return not re.match(r"^(?:if|for|while|switch|catch)\b", decl)
+
+
 def check_functions(clean: str) -> list[str]:
     lines = clean.splitlines()
     out: list[str] = []
@@ -87,19 +101,15 @@ def check_functions(clean: str) -> list[str]:
     for i, raw in enumerate(lines, 1):
         opens = raw.count("{")
         closes = raw.count("}")
-        if opens > 0 and not name:
-            head = "\n".join(lines[max(0, i - 6):i])
-            if re.search(r"\bnamespace\b|\bextern\s*\{", head) and depth == ns:
+        if opens > 0 and not name and depth == ns:
+            decl = _fn_decl_before_brace(lines, i, raw)
+            if re.search(r"\bnamespace\b|\bextern\b", decl) and "(" not in decl:
                 ns += opens
-            elif (
-                depth == ns
-                and "(" in head
-                and not re.search(r"\b(struct|enum|union|class|typedef)\b[^{]*\{|=\s*\{", head)
-            ):
-                m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$", head.split("{")[0])
+            elif _is_fn_decl(decl):
+                m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$", decl)
                 name = m.group(1) if m else f"line_{i}"
                 start = i
-                out.extend(_check_sig_params(name, head, i))
+                out.extend(_check_sig_params(name, decl, i))
         depth += opens - closes
         if name and depth <= ns:
             flen = i - start + 1
