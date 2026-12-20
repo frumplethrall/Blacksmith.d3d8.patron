@@ -8,10 +8,13 @@ import re
 MAX_FN_LINES = 80
 MAX_SWITCH_CASES = 6
 MAX_ELIF_ARMS = 4
+MAX_PARAMS = 6
+MAX_BOOL_PARAMS = 1
 
 SWITCH_RE = re.compile(r"\bswitch\s*\(")
 ELIF_RE = re.compile(r"\belse\s+if\s*\(")
 CASE_RE = re.compile(r"\bcase\s+")
+C_BOOL_PARAM_RE = re.compile(r"\b(?:bool|_Bool|BOOL)\b")
 
 
 def strip_c_noise(text: str) -> str:
@@ -32,6 +35,46 @@ def match_brace(text: str, pos: int) -> int:
             if depth == 0:
                 return idx
     return -1
+
+
+def _split_c_params(sig: str) -> list[str]:
+    lo = sig.find("(")
+    hi = sig.rfind(")")
+    if lo == -1 or hi <= lo:
+        return []
+    inner = sig[lo + 1:hi].strip()
+    if not inner or inner == "void":
+        return []
+    params: list[str] = []
+    depth = 0
+    cur: list[str] = []
+    for ch in inner:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                params.append(item)
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        params.append(tail)
+    return params
+
+
+def _check_sig_params(name: str, head: str, line_no: int) -> list[str]:
+    params = _split_c_params(head.split("{", 1)[0])
+    out: list[str] = []
+    if len(params) > MAX_PARAMS:
+        out.append(f"params>{MAX_PARAMS}: {name}() has {len(params)} params (L{line_no})")
+    bools = sum(1 for p in params if C_BOOL_PARAM_RE.search(p) and "*" not in p)
+    if bools > MAX_BOOL_PARAMS:
+        out.append(f"bool flags>{MAX_BOOL_PARAMS}: {name}() has {bools} bool params (L{line_no})")
+    return out
 
 
 def check_functions(clean: str) -> list[str]:
@@ -56,6 +99,7 @@ def check_functions(clean: str) -> list[str]:
                 m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$", head.split("{")[0])
                 name = m.group(1) if m else f"line_{i}"
                 start = i
+                out.extend(_check_sig_params(name, head, i))
         depth += opens - closes
         if name and depth <= ns:
             flen = i - start + 1
