@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ HOST_INTERNAL_RE = re.compile(
     r"(?:^|\s)_(?:bs_(?:core|host|ingress|window|surface_window|anvil|tongs|"
     r"cast|smelter)_|core_(?:sync|resource|shader|cmd|polish|display)_)[A-Za-z0-9_]*"
 )
+MAKE_VER_RE = re.compile(r"^\s*PATRON_VERSION\s*[:?]?=\s*([^\s#]+)", re.MULTILINE)
 
 
 def _pe_nm_candidates() -> list[str]:
@@ -84,3 +86,19 @@ def check_binaries(root: Path) -> list[str]:
         else:
             errs.extend(_check_host_obj(obj, rel))
     return errs
+
+
+def check_version_alignment(root: Path) -> list[str]:
+    mk = root / "Makefile"
+    src_json = root / "blacksmith-source.json"
+    if not mk.is_file() or not src_json.is_file():
+        return []
+    m = MAKE_VER_RE.search(mk.read_text(encoding="utf-8", errors="replace"))
+    try:
+        jver = str(json.loads(src_json.read_text(encoding="utf-8")).get("version") or "")
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"blacksmith-source.json invalid JSON: {exc}"]
+    mver = m.group(1) if m else ""
+    if mver and jver and mver != jver:
+        return [f"version mismatch: Makefile={mver} vs blacksmith-source.json={jver}"]
+    return []
