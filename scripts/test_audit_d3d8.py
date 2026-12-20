@@ -89,6 +89,43 @@ class TestAuditD3D8(unittest.TestCase):
             ):
                 self.assertIn(needle, proc.stdout)
 
+    def test_compiled_object_symbol_checks_and_loud_pe_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            obj_sub = root / "build" / "obj" / "sub"
+            obj_sub.mkdir(parents=True)
+            clean_c = root / "clean_tmp.c"
+            clean_c.write_text("int add_one(int x) { return x + 1; }\n", encoding="utf-8")
+            subprocess.run(
+                ["clang", "-c", str(clean_c), "-o", str(obj_sub / "clean.o")],
+                check=True, capture_output=True,
+            )
+            ok_proc = _run_audit(root)
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout)
+
+            dirty_c = root / "dirty_tmp.c"
+            dirty_c.write_text(
+                "int g_mut = 1;\n"
+                "extern void *malloc(unsigned long);\n"
+                "extern void bs_core_bad(void);\n"
+                "void *dirty(void) { g_mut++; bs_core_bad(); return malloc(4); }\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                ["clang", "-c", str(dirty_c), "-o", str(obj_sub / "dirty.o")],
+                check=True, capture_output=True,
+            )
+            (root / "build" / "obj" / "pe_bad.o").write_bytes(b"NOT_A_COFF_OBJECT")
+            bad_proc = _run_audit(root)
+            self.assertNotEqual(bad_proc.returncode, 0)
+            for needle in (
+                "mutable global",
+                "forbidden raw libc/OS symbol",
+                "forbidden internal Blacksmith symbol",
+                "unable to inspect PE symbols",
+            ):
+                self.assertIn(needle, bad_proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
