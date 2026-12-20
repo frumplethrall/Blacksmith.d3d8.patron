@@ -62,12 +62,40 @@ def _check_py_functions(tree: ast.AST) -> list[str]:
     return out
 
 
+def _check_py_cramming(tree: ast.AST) -> list[str]:
+    out: list[str] = []
+    multi: set[int] = set()
+    for node in ast.walk(tree):
+        for attr in ("body", "orelse", "finalbody"):
+            blk = getattr(node, attr, None)
+            if isinstance(blk, list):
+                seen: set[int] = set()
+                for st in blk:
+                    if isinstance(st, ast.stmt) and st.lineno in seen:
+                        multi.add(st.lineno)
+                    if isinstance(st, ast.stmt):
+                        seen.add(st.lineno)
+        if isinstance(node, COMPOUND_NODES) and node.body and node.body[0].lineno == node.lineno:
+            multi.add(node.lineno)
+        elif isinstance(node, ast.Assign) and node.lineno == (node.end_lineno or node.lineno):
+            if isinstance(node.value, (ast.Tuple, ast.List)) and any(
+                isinstance(t, (ast.Tuple, ast.List)) and len(t.elts) > MAX_TUPLE_UNPACK
+                for t in node.targets
+            ):
+                out.append(f"tuple-packed assignment (>{MAX_TUPLE_UNPACK} vars) at L{node.lineno}")
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.IfExp):
+            out.append(f"side-effect ternary statement at L{node.lineno} (use if/else)")
+    if multi:
+        out.append(f"multi-statement crammed lines: {len(multi)}")
+    return out
+
+
 def check_python_source(text: str) -> list[str]:
     try:
         tree = ast.parse(text)
     except SyntaxError as exc:
         return [f"Python syntax error at L{exc.lineno}: {exc.msg}"]
-    out = _check_py_functions(tree)
+    out = _check_py_functions(tree) + _check_py_cramming(tree)
     lines = text.splitlines()
     if len(lines) > MAX_FILE_LINES:
         out.append(f"file>{MAX_FILE_LINES}L: {len(lines)} lines")
