@@ -73,5 +73,91 @@ void mat3_inv_transpose(const float m[16], float out[16]) noexcept {
     out[10] = (a00 * a11 - a01 * a10) * inv;
 }
 
+void pack_sampler(const uint32_t tss[kTssMax], bs_core_sampler_desc_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    uint32_t min_l = tss[17] >= 2u ? 1u : 0u;
+    uint32_t mag_l = tss[16] >= 2u ? 1u : 0u;
+    uint32_t mip = (tss[18] == 0u) ? 3u : ((tss[18] == 1u) ? 1u : 2u);
+    uint32_t aniso = 1u;
+    if (tss[17] == 3u || tss[16] == 3u) {
+        aniso = tss[21] < 1u ? 1u : (tss[21] > 15u ? 15u : tss[21]);
+    }
+    out.min_mag_linear = min_l | (mip << 1u) | (aniso << 4u) | (1u << 12u) | (mag_l << 13u);
+    if (tss[20] > 0u) {
+        out.min_mag_linear |= BS_CORE_SMP_EXACT_LOD_BIT;
+        out.lod_min = static_cast<float>(tss[20]);
+        out.lod_max = 1000.0f;
+    }
+    uint32_t su = tss[13] < 6u ? kAddrMode[tss[13]] : 2u;
+    uint32_t sv = tss[14] < 6u ? kAddrMode[tss[14]] : 2u;
+    uint32_t sw = tss[25] < 6u ? kAddrMode[tss[25]] : 2u;
+    uint32_t bcol = tss[15] == 0xFFFFFFFFu ? 2u : ((tss[15] & 0xFF000000u) != 0u ? 1u : 0u);
+    out.addr_clamp = 0xE0000000u | su | (sv << 4u) | (sw << 8u) | (bcol << 12u);
+    out.lod_bias = u32_f32(tss[19]);
+}
+
+void pack_ds_blend(const DeviceState &st, bool has_depth, ResolvedDrawState &out) noexcept {
+    bs_mem::zero_obj(out.ds_desc);
+    uint32_t zf = st.rs[23] < 9u ? kCmpFunc[st.rs[23]] : 3u;
+    out.ds_desc.depth_compare_func = (has_depth && st.rs[7] != 0u) ? zf : 7u;
+    out.ds_desc.depth_write_enable = (has_depth && st.rs[7] != 0u && st.rs[14] != 0u) ? 1u : 0u;
+    out.ds_desc.stencil_enable = (has_depth && st.rs[52] != 0u) ? 1u : 0u;
+    bs_core_stencil_face_t face{};
+    face.fail_op = st.rs[53] < 9u ? kStencilOp[st.rs[53]] : 0u;
+    face.depth_fail_op = st.rs[54] < 9u ? kStencilOp[st.rs[54]] : 0u;
+    face.pass_op = st.rs[55] < 9u ? kStencilOp[st.rs[55]] : 0u;
+    face.compare_func = st.rs[56] < 9u ? kCmpFunc[st.rs[56]] : 7u;
+    face.read_mask = st.rs[58] & 0xFFu;
+    face.write_mask = st.rs[59] & 0xFFu;
+    out.ds_desc.front = face;
+    out.ds_desc.back = face;
+    out.stencil_ref = st.rs[57] & 0xFFu;
+    uint32_t bop = st.rs[171] < 6u ? kBlendOp[st.rs[171]] : 0u;
+    out.blend_enable = (st.rs[27] != 0u ? 1u : 0u) | (bop << 1u);
+    uint32_t sb = st.rs[19] < 14u ? kBlendFactor[st.rs[19]] : 1u;
+    uint32_t db = st.rs[20] < 14u ? kBlendFactor[st.rs[20]] : 0u;
+    if (st.rs[19] == 12u) {
+        sb = 4u;
+        db = 5u;
+    } else if (st.rs[19] == 13u) {
+        sb = 5u;
+        db = 4u;
+    }
+    out.blend_factors = sb | (db << 5u) | (sb << 10u) | (db << 15u);
+    out.write_mask = (st.rs[168] & 0x0Fu) | 0x10u;
+}
+
+void pack_vp_raster(const DeviceState &st, uint32_t rt_w, uint32_t rt_h,
+                    ResolvedDrawState &out) noexcept {
+    uint32_t vx = (st.vp_set && st.vp.width > 0u) ? st.vp.x : 0u;
+    uint32_t vy = (st.vp_set && st.vp.height > 0u) ? st.vp.y : 0u;
+    uint32_t vw = (st.vp_set && st.vp.width > 0u) ? st.vp.width : rt_w;
+    uint32_t vh = (st.vp_set && st.vp.height > 0u) ? st.vp.height : rt_h;
+    float zn = st.vp_set ? st.vp.min_z : 0.0f;
+    float zf = st.vp_set ? st.vp.max_z : 1.0f;
+    if (vw == 0u) vw = 1u;
+    if (vh == 0u) vh = 1u;
+    out.vp_sc.vp_x = static_cast<float>(vx);
+    out.vp_sc.vp_y = static_cast<float>(vy);
+    out.vp_sc.vp_w = static_cast<float>(vw);
+    out.vp_sc.vp_h = static_cast<float>(vh);
+    out.vp_sc.vp_znear = zn;
+    out.vp_sc.vp_zfar = zf;
+    uint32_t sx = vx < rt_w ? vx : (rt_w > 0u ? rt_w - 1u : 0u);
+    uint32_t sy = vy < rt_h ? vy : (rt_h > 0u ? rt_h - 1u : 0u);
+    uint32_t sw = (sx + vw <= rt_w) ? vw : (rt_w > sx ? rt_w - sx : 1u);
+    uint32_t sh = (sy + vh <= rt_h) ? vh : (rt_h > sy ? rt_h - sy : 1u);
+    out.vp_sc.sc_x = sx;
+    out.vp_sc.sc_y = sy;
+    out.vp_sc.sc_w = sw;
+    out.vp_sc.sc_h = sh;
+    out.vp_sc.cull_mode = st.rs[22] < 4u ? kCullMode[st.rs[22]] : 2u;
+    out.vp_sc.winding = BS_CORE_WINDING_CW;
+    bs_mem::zero_obj(out.raster);
+    out.raster.mask = BS_CORE_RASTER_FILL_MODE_BIT | BS_CORE_RASTER_DEPTH_BIAS_BIT;
+    out.raster.fill_mode_lines = (st.rs[8] == 2u) ? 1u : 0u;
+    out.raster.depth_bias = -static_cast<float>(st.rs[47]) * 0.0001f;
+}
+
 } // namespace
 } // namespace d3d8
