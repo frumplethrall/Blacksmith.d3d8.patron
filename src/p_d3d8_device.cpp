@@ -10,6 +10,21 @@
 namespace d3d8 {
 namespace {
 
+void init_identity_gamma(p_d3d8_wire_gamma_t &g) noexcept {
+    bs_mem::zero_obj(g);
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        uint16_t v = static_cast<uint16_t>(i * 257u);
+        g.red[i] = v;
+        g.green[i] = v;
+        g.blue[i] = v;
+    }
+}
+
+int fail_rep(p_d3d8_wire_dev_rep_t &out, int rc) noexcept {
+    out.status = rc;
+    return rc;
+}
+
 uint64_t next_retire_serial(const bs_forge_sync_service_v1_t *sync) noexcept {
     if (sync && sync->vt && sync->vt->submitted_serial) {
         return sync->vt->submitted_serial(sync->sync);
@@ -96,6 +111,95 @@ int DeviceMgr::resolve_pp(p_d3d8_wire_pp_t &pp) const noexcept {
         const FormatDesc *ds = find_format(pp.auto_ds_fmt);
         if (!ds || (ds->flags & kFmtDepth) == 0u) return P_D3D8_ERR_NOTAVAIL;
     }
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::alloc_sc_targets(SwapChainSlot &sc) noexcept {
+    const FormatDesc *bb_fmt = find_format(sc.pp.bb_format);
+    if (!bb_fmt) return P_D3D8_ERR_NOTAVAIL;
+    ForgeTexGuard new_bb{};
+    ForgeTexGuard new_ds{};
+    if (deps_.res_svc && deps_.res_svc->vt && deps_.res_svc->vt->create_tex) {
+        bs_core_texture_desc_t bd{};
+        bd.width = sc.pp.bb_width;
+        bd.height = sc.pp.bb_height;
+        bd.pixel_format = bb_fmt->mtl_fmt;
+        bd.mip_levels = 1u;
+        bd.sample_count = 1u;
+        bd.usage_flags = 0x3u;
+        new_bb = ForgeTexGuard(deps_.res_svc, deps_.sync_svc,
+                               deps_.res_svc->vt->create_tex(deps_.res_svc->res, &bd));
+        if (!new_bb.valid()) return P_D3D8_ERR_NOMEM;
+        if (sc.pp.auto_ds != 0u) {
+            const FormatDesc *ds_fmt = find_format(sc.pp.auto_ds_fmt);
+            bs_core_texture_desc_t dd = bd;
+            dd.pixel_format = ds_fmt->mtl_fmt;
+            dd.usage_flags = 0x2u;
+            new_ds = ForgeTexGuard(deps_.res_svc, deps_.sync_svc,
+                                   deps_.res_svc->vt->create_tex(deps_.res_svc->res, &dd));
+            if (!new_ds.valid()) return P_D3D8_ERR_NOMEM;
+        }
+    }
+    sc.bb_tex = static_cast<ForgeTexGuard &&>(new_bb);
+    sc.ds_tex = static_cast<ForgeTexGuard &&>(new_ds);
+    sc.bb_h = next_handle_++;
+    sc.ds_h = sc.pp.auto_ds ? next_handle_++ : 0u;
+    if (sc.is_implicit && deps_.disp_svc && deps_.disp_svc->vt && deps_.disp_svc->vt->resize_layer) {
+        deps_.disp_svc->vt->resize_layer(deps_.disp_svc->display, sc.pp.bb_width, sc.pp.bb_height);
+    }
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::create_device(const p_d3d8_wire_dev_create_req_t &req,
+                             p_d3d8_wire_dev_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    p_d3d8_wire_pp_t pp = req.pp;
+    int rc = (req.adapter == 0u) ? resolve_pp(pp) : P_D3D8_ERR_INVALID;
+    if (rc != P_D3D8_OK) return fail_rep(out, rc);
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = nullptr;
+    SwapChainSlot *sc = nullptr;
+    for (auto &d : devs_) {
+        if (!d.active && !dev) dev = &d;
+    }
+    for (auto &s : scs_) {
+        if (!s.active && !sc) sc = &s;
+    }
+    if (!dev || !sc) return fail_rep(out, P_D3D8_ERR_NOMEM);
+    sc->pp = pp;
+    sc->is_implicit = true;
+    rc = alloc_sc_targets(*sc);
+    if (rc != P_D3D8_OK) return fail_rep(out, rc);
+    dev->active = true;
+    dev->handle = next_handle_++;
+    dev->sdk_version = req.sdk_version;
+    dev->behavior_flags = req.behavior_flags;
+    dev->default_live = 0u;
+    dev->frame_n = 0ull;
+    sc->active = true;
+    sc->handle = next_handle_++;
+    sc->dev_h = dev->handle;
+    dev->implicit_sc_h = sc->handle;
+    init_identity_gamma(sc->gamma);
+    out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::destroy_device(uint32_t dev_h) noexcept {
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(dev_h);
+    if (!dev) return P_D3D8_ERR_INVALID;
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
+    for (auto &sc : scs_) {
+        if (sc.active && sc.dev_h == dev_h) {
+            sc.bb_tex.reset();
+            sc.ds_tex.reset();
+            sc.active = false;
+        }
+    }
+    dev->active = false;
     return P_D3D8_OK;
 }
 
