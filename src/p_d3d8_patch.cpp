@@ -150,6 +150,79 @@ void build_rect_indices(uint32_t su, uint32_t sv, bs_mem::Vec<uint16_t> &idx) no
     }
 }
 
+bool resolve_patch_entry(DrawImpl &im, const p_d3d8_wire_patch_req_t &req, PatchEntry &pe) noexcept {
+    PatchEntry *cached = nullptr;
+    if (req.handle != 0u) {
+        for (size_t i = 0u; i < im.patches.size(); ++i) {
+            if (im.patches[i] && im.patches[i]->dev_h == req.dev_h &&
+                im.patches[i]->handle == req.handle) cached = im.patches[i].get();
+        }
+    }
+    if (req.has_info != 0u) {
+        pe = {req.dev_h, req.handle, req.kind, req.start_vtx, req.width, req.height,
+              req.stride > 0u ? req.stride : req.width, req.basis, req.order};
+        if (req.handle != 0u && !cached) {
+            auto np = bs_mem::make_unique<PatchEntry>(pe);
+            if (np) im.patches.push_back(std::move(np));
+        } else if (cached) {
+            *cached = pe;
+        }
+        return true;
+    }
+    if (!cached) return false;
+    pe = *cached;
+    return true;
+}
+
 } // namespace
+
+int DrawEngine::patch_draw(const p_d3d8_wire_patch_req_t &req) noexcept {
+    if (!deps_.devs || !deps_.devs->has_device(req.dev_h) || !impl_) return P_D3D8_ERR_INVALID;
+    if (req.kind == 2u) {
+        LockGuard g(&lock_);
+        for (size_t i = 0u; i < impl_->patches.size(); ++i) {
+            if (impl_->patches[i] && impl_->patches[i]->dev_h == req.dev_h &&
+                impl_->patches[i]->handle == req.handle) impl_->patches[i].reset();
+        }
+        return P_D3D8_OK;
+    }
+    PatchEntry pe{};
+    {
+        LockGuard g(&lock_);
+        if (!resolve_patch_entry(*impl_, req, pe)) return P_D3D8_ERR_INVALID;
+    }
+    if (pe.width < 2u || pe.height < 2u || !deps_.res || !deps_.state) return P_D3D8_OK;
+    float s0 = 1.0f, s1 = 1.0f;
+    if (req.segs_ptr != 0ull) {
+        const float *sp = reinterpret_cast<const float *>(static_cast<uintptr_t>(req.segs_ptr));
+        s0 = sp[0];
+        s1 = sp[1];
+    }
+    uint32_t su = clamp_seg(s0), sv = clamp_seg(s1);
+    p_d3d8_wire_stream_req_t sq{req.dev_h, 0x80000000u, 0u, 0u}, sr{};
+    if (deps_.state->set_stream(sq, sr) != P_D3D8_OK || sr.buf_h == 0u || sr.stride < 12u)
+        return P_D3D8_OK;
+    uint32_t cp_cnt = pe.height * pe.stride;
+    bs_mem::Vec<uint8_t> cp_raw, verts;
+    cp_raw.resize(static_cast<size_t>(cp_cnt) * sr.stride);
+    if (deps_.res->read_buf_cpu(req.dev_h, sr.buf_h, pe.start_vtx * sr.stride,
+                                cp_raw.data(), cp_cnt * sr.stride) != P_D3D8_OK)
+        return P_D3D8_OK;
+    eval_rect_grid(cp_raw.data(), sr.stride, pe, su, sv, verts);
+    bs_mem::Vec<uint16_t> idx;
+    build_rect_indices(su, sv, idx);
+    p_d3d8_wire_draw_up_req_t up{};
+    up.vtx_ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(verts.data()));
+    up.idx_ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(idx.data()));
+    up.dev_h = req.dev_h;
+    up.prim_type = 4u;
+    up.prim_count = su * sv * 2u;
+    up.vtx_stride = sr.stride;
+    up.num_verts = (su + 1u) * (sv + 1u);
+    up.idx_fmt = 101u;
+    up.vtx_bytes = static_cast<uint32_t>(verts.size());
+    up.idx_bytes = static_cast<uint32_t>(idx.size() * 2u);
+    return draw_indexed_up(up);
+}
 
 } // namespace d3d8
