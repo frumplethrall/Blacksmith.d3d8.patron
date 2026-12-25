@@ -6,10 +6,13 @@ from __future__ import annotations
 import re
 
 MAX_FN_LINES = 80
+MAX_ABI_THUNK_LINES = 15
 MAX_SWITCH_CASES = 6
 MAX_ELIF_ARMS = 4
 MAX_PARAMS = 6
 MAX_BOOL_PARAMS = 1
+COM_OVERRIDE_RE = re.compile(r"\b(?:STDMETHODCALLTYPE|__stdcall|WINAPI)\b[\s\S]*\boverride\b")
+RPC_ABI_THUNK_RE = re.compile(r"\bcall_rpc_abi\s*\(")
 
 SWITCH_RE = re.compile(r"\bswitch\s*\(")
 IF_RE = re.compile(r"\bif\s*\(")
@@ -72,12 +75,14 @@ def _split_c_params(sig: str) -> list[str]:
 
 
 def _check_sig_params(name: str, head: str, line_no: int) -> list[str]:
-    params = _split_c_params(head.split("{", 1)[0])
+    sig = head.split("{", 1)[0]
+    params = _split_c_params(sig)
     out: list[str] = []
-    if len(params) > MAX_PARAMS:
+    is_ext_abi = bool(COM_OVERRIDE_RE.search(sig) or RPC_ABI_THUNK_RE.search(sig))
+    if len(params) > MAX_PARAMS and not is_ext_abi:
         out.append(f"params>{MAX_PARAMS}: {name}() has {len(params)} params (L{line_no})")
     bools = sum(1 for p in params if C_BOOL_PARAM_RE.search(p) and "*" not in p)
-    if bools > MAX_BOOL_PARAMS:
+    if bools > MAX_BOOL_PARAMS and not is_ext_abi:
         out.append(f"bool flags>{MAX_BOOL_PARAMS}: {name}() has {bools} bool params (L{line_no})")
     return out
 
@@ -129,8 +134,9 @@ def check_functions(clean: str) -> list[str]:
         depth += opens - closes
         if name and depth <= fn_depth:
             flen = i - start + 1
-            if flen > MAX_FN_LINES:
-                out.append(f"fn>{MAX_FN_LINES}L: {name}() = {flen}L (L{start})")
+            lim = MAX_ABI_THUNK_LINES if name == "call_rpc_abi" else MAX_FN_LINES
+            if flen > lim:
+                out.append(f"fn>{lim}L: {name}() = {flen}L (L{start})")
             name = ""
         while scopes and depth < scopes[-1]:
             scopes.pop()
