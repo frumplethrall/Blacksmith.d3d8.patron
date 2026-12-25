@@ -295,4 +295,54 @@ bool run_ps_stream(PsState &s, const uint32_t *func, uint32_t dwords, const FfpK
     return false;
 }
 
+bool build_ps1x_mod(const uint32_t *func, uint32_t dwords, const FfpKey &tail, Module &fs_mod) noexcept {
+    if (!func || dwords < 2u || (func[0] & 0xFFFFFF00u) != 0xFFFF0100u) return false;
+    uint32_t minor = func[0] & 0xFFu;
+    if (minor < 1u || minor > 4u) return false;
+    bool writes_depth = ps_scan_uses_depth(func, dwords, minor);
+    Interp ci = tail.flat_shade ? Interp::Flat : Interp::Perspective;
+    static constexpr const char *kTcSem[6] = {
+        "user(locn3)", "user(locn4)", "user(locn5)", "user(locn6)", "user(locn7)", "user(locn8)",
+    };
+    bs_mem::Vec<TypeId> ptys;
+    bs_mem::Vec<ParamMeta> pmeta;
+    bs_mem::Vec<OutputMeta> ometa;
+    ptys.push_back(fs_mod.ty_ptr(fs_mod.ty_i8(), 2u));
+    pmeta.push_back(pm_argbuf(kDrawArgBufSlot));
+    ptys.push_back(fs_mod.ty_f4());
+    pmeta.push_back(pm_frag_in("user(locn0)", "float4", "v0", ci));
+    ptys.push_back(fs_mod.ty_f4());
+    pmeta.push_back(pm_frag_in("user(locn1)", "float4", "v1", ci));
+    ptys.push_back(fs_mod.ty_float());
+    pmeta.push_back(pm_frag_in("user(locn2)", "float", "fog"));
+    for (uint32_t k = 0u; k < 6u; ++k) {
+        ptys.push_back(fs_mod.ty_f4());
+        pmeta.push_back(pm_frag_in(kTcSem[k], "float4", "tc"));
+    }
+    ometa.push_back(om_rt(0u));
+    TypeId ret_ty = fs_mod.ty_f4();
+    if (writes_depth) {
+        ret_ty = fs_mod.ty_struct({fs_mod.ty_f4(), fs_mod.ty_float()}, false);
+        ometa.push_back(om_depth());
+    }
+    FuncId fn = fs_mod.add_entry("d3d8_ps1x_main", Stage::Fragment, ret_ty, ptys, pmeta, ometa);
+    Builder b(fs_mod, fn);
+    ValueId ab = b.param(0u);
+    ValueId z = fs_mod.c_float(0.0f);
+    ValueId z4 = fs_mod.c_f4(0.0f, 0.0f, 0.0f, 0.0f);
+    PsState s{fs_mod, b, ab, ab_load_buf(fs_mod, b, ab, kAbFsUniforms, 2u),
+              ab_load_buf(fs_mod, b, ab, kAbFsConsts, 2u), minor, false, writes_depth, false,
+              {z4, z4, z4, z4, z4, z4}, {b.param(4u), b.param(5u), b.param(6u),
+              b.param(7u), b.param(8u), b.param(9u)}, {b.param(1u), b.param(2u)},
+              {z4, z4, z4, z4, z4, z4, z4, z4}, {}, {z, z, z}, 0u, z, z4, 0u};
+    if (!run_ps_stream(s, func, dwords, tail)) return false;
+    ValueId col = emit_fs_tail(fs_mod, b, s.fs_u, s.r[0], b.param(3u), tail);
+    if (!writes_depth) {
+        b.ret(col);
+        return true;
+    }
+    b.ret(b.insert_val(b.insert_val(fs_mod.c_undef(ret_ty), col, 0u), s.depth_out, 1u));
+    return true;
+}
+
 } // namespace d3d8::kit
