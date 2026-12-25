@@ -253,11 +253,12 @@ int DeviceMgr::present(const p_d3d8_wire_present_req_t &req) noexcept {
     DeviceSlot *dev = find_dev(req.dev_h);
     SwapChainSlot *sc = find_sc(req.dev_h, req.sc_h);
     if (!dev || !sc) return P_D3D8_ERR_INVALID;
-    ++dev->frame_n;
+    uint64_t seq = next_commit_seq();
+    dev->frame_n = seq;
     if (sc->bb_tex.valid() && deps_.disp_svc && deps_.disp_svc->vt &&
         deps_.disp_svc->vt->present_copy) {
         deps_.disp_svc->vt->present_copy(deps_.disp_svc->display, nullptr,
-                                         sc->bb_tex.id(), dev->frame_n);
+                                         sc->bb_tex.id(), seq);
     }
     return P_D3D8_OK;
 }
@@ -366,6 +367,10 @@ bool DeviceMgr::get_active_targets(uint32_t dev_h, uint32_t &out_rt, uint32_t &o
     out_rt = dev->active_rt_h;
     out_ds = dev->active_ds_h;
     return true;
+}
+
+uint64_t DeviceMgr::next_commit_seq() noexcept {
+    return __atomic_add_fetch(&commit_seq_, 1ull, __ATOMIC_RELAXED);
 }
 
 } // namespace d3d8

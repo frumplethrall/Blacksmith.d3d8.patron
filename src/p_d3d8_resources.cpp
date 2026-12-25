@@ -288,7 +288,8 @@ int ResourceMgr::blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t 
     cp.reserved = (req.mip & 0xFFFFu) | ((req.slice & 0xFFFFu) << 16);
     deps_.frame_svc->vt->emit_blit_copy(deps_.frame_svc->anvil, raw, &ids, &cp);
     deps_.frame_svc->vt->enc_end(raw);
-    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, 0ull);
+    uint64_t seq = deps_.devs ? deps_.devs->next_commit_seq() : 1ull;
+    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, seq);
     if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
         deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
     }
@@ -361,7 +362,8 @@ int ResourceMgr::blit_tex_to_tex(bs_tex_id src, bs_tex_id dst,
     cp.reserved = BS_CORE_T2T_PACK(req.src_mip, req.src_slice, req.dst_mip, req.dst_slice);
     deps_.frame_svc->vt->emit_blit_copy(deps_.frame_svc->anvil, raw, &ids, &cp);
     deps_.frame_svc->vt->enc_end(raw);
-    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, 0ull);
+    uint64_t seq = deps_.devs ? deps_.devs->next_commit_seq() : 1ull;
+    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, seq);
     if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
         deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
     }

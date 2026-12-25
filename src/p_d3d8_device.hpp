@@ -78,6 +78,7 @@ public:
     int  set_active_targets(uint32_t dev_h, uint32_t rt_h, uint32_t ds_h,
                             uint32_t flags) noexcept;
     bool get_active_targets(uint32_t dev_h, uint32_t &out_rt, uint32_t &out_ds) noexcept;
+    uint64_t next_commit_seq() noexcept;
 
 private:
     struct SwapChainSlot {
@@ -104,6 +105,7 @@ private:
     DeviceDeps    deps_;
     bs_lock_t     lock_;
     uint32_t      next_handle_;
+    uint64_t      commit_seq_ = 0ull;
     DestroyHookFn destroy_hook_;
     void         *destroy_ctx_;
     DeviceSlot    devs_[kMaxDevices];
