@@ -415,4 +415,54 @@ void DrawImpl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
     }
 }
 
+int DrawEngine::readback_rt(const p_d3d8_wire_readback_req_t &req) noexcept {
+    if (req.dst_ptr == 0ull || req.byte_size == 0u) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx || !deps_.frame_svc || !deps_.frame_svc->vt || !deps_.frame_svc->vt->readback_texture)
+        return P_D3D8_ERR_INVALID;
+    impl_->flush_dev_locked(deps_, *ctx);
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
+    PassTargets t{};
+    if (!impl_->resolve_targets(deps_, req.dev_h, t)) return P_D3D8_ERR_INVALID;
+    uint32_t w = (req.width > 0u && req.width <= t.width) ? req.width : t.width;
+    uint32_t h = (req.height > 0u && req.height <= t.height) ? req.height : t.height;
+    uint32_t pitch = req.row_pitch > 0u ? req.row_pitch : (w * 4u);
+    void *dst = reinterpret_cast<void *>(static_cast<uintptr_t>(req.dst_ptr));
+    int rc = deps_.frame_svc->vt->readback_texture(deps_.frame_svc->cmd, t.color_tex,
+                                                   0u, 0u, 0u, w, h, pitch, dst, req.byte_size);
+    return (rc == 0) ? P_D3D8_OK : P_D3D8_ERR_INVALID;
+}
+
+void DrawEngine::flush_device(uint32_t dev_h) noexcept {
+    LockGuard g(&lock_);
+    if (!impl_) return;
+    for (size_t i = 0u; i < impl_->devs.size(); ++i) {
+        if (impl_->devs[i] && impl_->devs[i]->dev_h == dev_h) {
+            impl_->flush_dev_locked(deps_, *impl_->devs[i]);
+            return;
+        }
+    }
+}
+
+void DrawEngine::destroy_device_draw(uint32_t dev_h) noexcept {
+    LockGuard g(&lock_);
+    if (!impl_) return;
+    for (size_t i = 0u; i < impl_->patches.size(); ++i) {
+        if (impl_->patches[i] && impl_->patches[i]->dev_h == dev_h) impl_->patches[i].reset();
+    }
+    for (size_t i = 0u; i < impl_->devs.size(); ++i) {
+        if (impl_->devs[i] && impl_->devs[i]->dev_h == dev_h) {
+            impl_->flush_dev_locked(deps_, *impl_->devs[i]);
+            if (impl_->devs[i]->enc && deps_.frame_svc && deps_.frame_svc->vt) {
+                deps_.frame_svc->vt->enc_destroy(impl_->devs[i]->enc);
+                impl_->devs[i]->enc = nullptr;
+            }
+            impl_->devs[i].reset();
+        }
+    }
+}
+
 } // namespace d3d8
