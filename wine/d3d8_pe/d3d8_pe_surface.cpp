@@ -95,7 +95,7 @@ HRESULT STDMETHODCALLTYPE SurfaceObject::LockRect(D3DLOCKED_RECT *locked, const 
         rb.byte_size = shadow_bytes_;
         rb.flags = handle_;
         p_d3d8_wire_status_rep_t rep{0, 0u};
-        if (!rpc_call_ptr(P_D3D8_OP_READBACK_RT, rb, rep, BS_WPB_PTR_MASK_OUT(0u)) ||
+        if (!rpc_call_ptr(P_D3D8_OP_READBACK_RT, rb, rep, BS_WPB_PTR_MASK_IN(0u)) ||
             rep.status != P_D3D8_OK) {
             return D3DERR_INVALIDCALL;
         }

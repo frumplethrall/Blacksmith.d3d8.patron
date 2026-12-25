@@ -73,7 +73,7 @@ typedef struct p_d3d8_wire_patch_req {
     uint32_t order, has_info, reserved, pad;
 } p_d3d8_wire_patch_req_t;
 typedef struct p_d3d8_wire_readback_req {
-    uint64_t dst_ptr; /* qword 0: BS_WPB_PTR_MASK_OUT(0u) */
+    uint64_t dst_ptr; /* qword 0: BS_WPB_PTR_MASK_IN(0u) host-writable guest buffer */
     uint32_t dev_h, width, height, row_pitch;
     uint32_t byte_size, flags;
 } p_d3d8_wire_readback_req_t;
