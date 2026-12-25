@@ -180,4 +180,81 @@ int ResourceMgr::upload_buf(const p_d3d8_wire_buf_upload_req_t &req) noexcept {
     return P_D3D8_OK;
 }
 
+int ResourceMgr::create_tex(const p_d3d8_wire_tex_create_req_t &req,
+                            p_d3d8_wire_res_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    const FormatDesc *fmt = find_format(req.format);
+    if (!fmt || req.width == 0u || req.height == 0u || req.pool > P_D3D8_POOL_SYSTEMMEM ||
+        !deps_.devs || !deps_.devs->has_device(req.dev_h)) {
+        return fail_res(out, fmt ? P_D3D8_ERR_INVALID : P_D3D8_ERR_NOTAVAIL);
+    }
+    uint32_t depth = (req.kind == P_D3D8_TEX_KIND_VOLUME && req.depth > 0u) ? req.depth : 1u;
+    uint32_t levels = (req.kind == P_D3D8_TEX_KIND_SURFACE)
+                          ? 1u : calc_mip_levels(req.width, req.height, depth, req.levels);
+    auto entry = bs_mem::make_unique<TexEntry>();
+    if (!entry) return fail_res(out, P_D3D8_ERR_NOMEM);
+    entry->dev_h = req.dev_h;
+    entry->kind = req.kind;
+    entry->width = req.width;
+    entry->height = req.height;
+    entry->depth = depth;
+    entry->levels = levels;
+    entry->usage = req.usage;
+    entry->format = req.format;
+    entry->pool = req.pool;
+    entry->lockable = req.lockable;
+    if (req.pool != P_D3D8_POOL_SYSTEMMEM && deps_.res_svc && deps_.res_svc->vt &&
+        deps_.res_svc->vt->create_tex) {
+        bs_core_texture_desc_t td{};
+        td.width = req.width;
+        td.height = req.height;
+        td.pixel_format = fmt->mtl_fmt;
+        td.mip_levels = levels;
+        td.sample_count = 1u;
+        uint32_t tt = (req.kind == P_D3D8_TEX_KIND_CUBE) ? 2u
+                      : (req.kind == P_D3D8_TEX_KIND_VOLUME ? 3u : 0u);
+        uint32_t layers = (req.kind == P_D3D8_TEX_KIND_CUBE) ? 6u
+                          : (req.kind == P_D3D8_TEX_KIND_VOLUME ? depth : 1u);
+        uint32_t base_use = ((fmt->flags & kFmtDepth) != 0u) ? 0x2u
+                            : (((req.usage & P_D3D8_USAGE_RENDERTARGET) != 0u) ? 0x3u : 0x9u);
+        td.usage_flags = base_use | (tt << 8) | (layers << 16);
+        entry->gpu = ForgeTexGuard(deps_.res_svc, deps_.sync_svc,
+                                   deps_.res_svc->vt->create_tex(deps_.res_svc->res, &td));
+        if (!entry->gpu.valid()) return fail_res(out, P_D3D8_ERR_NOMEM);
+    }
+    if (req.pool != P_D3D8_POOL_DEFAULT) {
+        entry->shadow.resize(calc_surface_bytes(*fmt, req.width, req.height));
+    }
+    uint32_t h = 0u;
+    {
+        LockGuard guard(&lock_);
+        h = next_handle_++;
+        entry->handle = h;
+        texs_.push_back(static_cast<bs_mem::Unique<TexEntry> &&>(entry));
+    }
+    if (req.pool == P_D3D8_POOL_DEFAULT) deps_.devs->add_default_pool_ref(req.dev_h, 1);
+    out = {P_D3D8_OK, h, levels, 0u};
+    return P_D3D8_OK;
+}
+
+int ResourceMgr::destroy_tex(uint32_t dev_h, uint32_t tex_h) noexcept {
+    bool is_default = false;
+    {
+        LockGuard guard(&lock_);
+        size_t idx = texs_.size();
+        for (size_t i = 0u; i < texs_.size(); ++i) {
+            if (texs_[i] && texs_[i]->dev_h == dev_h && texs_[i]->handle == tex_h) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx >= texs_.size()) return P_D3D8_ERR_INVALID;
+        is_default = (texs_[idx]->pool == P_D3D8_POOL_DEFAULT);
+        texs_[idx] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
+        texs_.pop_back();
+    }
+    if (is_default && deps_.devs) deps_.devs->add_default_pool_ref(dev_h, -1);
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
