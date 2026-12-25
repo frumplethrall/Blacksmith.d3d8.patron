@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from audit_d3d8_bins import check_binaries, check_version_alignment
+from audit_d3d8_bundle import check_bundle
 from audit_d3d8_c_flow import check_control_flow, check_functions, strip_c_noise
 from audit_d3d8_c_hygiene import STRUCT_BODY_RE, check_c_hygiene
 from audit_d3d8_py import check_python_source
@@ -80,6 +81,7 @@ def main(argv: list[str]) -> int:
         + c_errs
         + py_errs
         + check_binaries(root)
+        + check_bundle(root)
         + check_version_alignment(root)
     )
     if errs:
