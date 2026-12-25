@@ -273,8 +273,18 @@ int DeviceMgr::present(const p_d3d8_wire_present_req_t &req) noexcept {
     dev->frame_n = seq;
     if (sc->bb_tex.valid() && deps_.disp_svc && deps_.disp_svc->vt &&
         deps_.disp_svc->vt->present_copy) {
-        deps_.disp_svc->vt->present_copy(deps_.disp_svc->display, nullptr,
-                                         sc->bb_tex.id(), seq);
+        struct bs_core_cmd_enc *ce = (deps_.frame_svc && deps_.frame_svc->cmd &&
+                                      deps_.frame_svc->vt && deps_.frame_svc->vt->enc_primary)
+                                         ? deps_.frame_svc->vt->enc_primary(deps_.frame_svc->cmd)
+                                         : nullptr;
+        deps_.disp_svc->vt->present_copy(deps_.disp_svc->display, ce, sc->bb_tex.id(), seq);
+        if (deps_.disp_svc->vt->commit_encoders) {
+            if (ce) {
+                deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &ce, 1u, seq);
+            } else {
+                deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, nullptr, 0u, seq);
+            }
+        }
     }
     return P_D3D8_OK;
 }
@@ -308,6 +318,9 @@ int DeviceMgr::destroy_swapchain(uint32_t dev_h, uint32_t sc_h) noexcept {
     LockGuard guard(&lock_);
     SwapChainSlot *sc = find_sc(dev_h, sc_h);
     if (!sc || sc->is_implicit) return P_D3D8_ERR_INVALID;
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
     sc->bb_tex.reset();
     sc->ds_tex.reset();
     sc->active = false;

@@ -7,6 +7,7 @@
 #define P_D3D8_DEVICE_HPP
 
 #include "bs_forge_display_contract.h"
+#include "bs_forge_frame_contract.h"
 #include "bs_forge_resource_contract.h"
 #include "bs_forge_sync_contract.h"
 #include "bs_forge_window_contract.h"
@@ -20,6 +21,7 @@ namespace d3d8 {
 
 struct DeviceDeps {
     const bs_forge_resource_service_v1_t *res_svc;
+    const bs_forge_frame_service_v1_t    *frame_svc;
     const bs_forge_display_service_v1_t  *disp_svc;
     const bs_forge_sync_service_v1_t     *sync_svc;
     const bs_forge_window_service_v1_t   *win_svc;

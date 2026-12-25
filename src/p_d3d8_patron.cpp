@@ -100,13 +100,13 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (!host->caps) return BS_FORGE_ERR_NOMEM;
 
     const bs_forge_resource_service_v1_t *rsvc = bs_forge_lookup_resource_v1(svc);
+    const bs_forge_frame_service_v1_t *fsvc = bs_forge_lookup_frame_v1(svc);
     const bs_forge_display_service_v1_t *dsvc = bs_forge_lookup_display_v1(svc);
     const bs_forge_sync_service_v1_t *ssvc = bs_forge_lookup_sync_v1(svc);
-    d3d8::DeviceDeps dev_deps{rsvc, dsvc, ssvc, win, host->caps.get()};
+    d3d8::DeviceDeps dev_deps{rsvc, fsvc, dsvc, ssvc, win, host->caps.get()};
     host->devs = bs_mem::make_unique<d3d8::DeviceMgr>(dev_deps);
     if (!host->devs) return BS_FORGE_ERR_NOMEM;
 
-    const bs_forge_frame_service_v1_t *fsvc = bs_forge_lookup_frame_v1(svc);
     d3d8::ResourceDeps res_deps{rsvc, fsvc, dsvc, ssvc, host->devs.get()};
     host->res = bs_mem::make_unique<d3d8::ResourceMgr>(res_deps);
     if (!host->res) return BS_FORGE_ERR_NOMEM;
