@@ -86,5 +86,81 @@ bool op_texbem(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
     return true;
 }
 
+ValueId emit_depth_div(PsState &s, ValueId num, ValueId den) noexcept {
+    ValueId eq0 = s.b.fcmp(FCmpPred::OEq, den, s.m.c_float(0.0f));
+    ValueId safe = s.b.select(eq0, s.m.c_float(1.0f), den);
+    ValueId ratio = sat_s(s.m, s.b, s.b.binop(Op::FDiv, num, safe));
+    return s.b.select(eq0, s.m.c_float(1.0f), ratio);
+}
+
+template <uint32_t L0, uint32_t L1, uint32_t L2>
+bool op_texreg2(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    uint32_t st = stage_of(in.dst);
+    ValueId v = ps_read_raw(s, in.src[0]);
+    ValueId z = (L2 < 4u) ? s.b.extract_elt(v, L2) : s.m.c_float(0.0f);
+    ValueId c = s.b.make_f4(s.b.extract_elt(v, L0), s.b.extract_elt(v, L1), z, s.m.c_float(1.0f));
+    s.t[st] = ps_sample_stage(s, st, c, stage_kind(tail, st));
+    return true;
+}
+
+ValueId m3_row_dot(PsState &s, const PsInst &in) noexcept {
+    uint32_t st = stage_of(in.dst);
+    return emit_fdot(s.m, s.b, v4_xyz(s.b, s.t[st]), v4_xyz(s.b, ps_read_src(s, in.src[0])), 3u);
+}
+
+bool op_m3x2_pad(PsState &s, const PsInst &in, const FfpKey &) noexcept {
+    s.m3_dot[0] = m3_row_dot(s, in);
+    s.m3_count = 1u;
+    return true;
+}
+
+bool op_m3x2_tex(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    uint32_t st = stage_of(in.dst);
+    ValueId c = s.b.make_f4(s.m3_dot[0], m3_row_dot(s, in), s.m.c_float(0.0f), s.m.c_float(1.0f));
+    s.t[st] = ps_sample_stage(s, st, c, stage_kind(tail, st));
+    s.m3_count = 0u;
+    return true;
+}
+
+bool op_m3x2_depth(PsState &s, const PsInst &in, const FfpKey &) noexcept {
+    s.depth_out = emit_depth_div(s, s.m3_dot[0], m3_row_dot(s, in));
+    s.m3_count = 0u;
+    return true;
+}
+
+bool op_m3x3_pad(PsState &s, const PsInst &in, const FfpKey &) noexcept {
+    uint32_t idx = s.m3_count < 2u ? s.m3_count : 1u;
+    s.m3_dot[idx] = m3_row_dot(s, in);
+    if (s.m3_count < 2u) ++s.m3_count;
+    return true;
+}
+
+template <bool Sample>
+bool op_m3x3_out(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    uint32_t st = stage_of(in.dst);
+    ValueId c = s.b.make_f4(s.m3_dot[0], s.m3_dot[1], m3_row_dot(s, in), s.m.c_float(1.0f));
+    s.t[st] = Sample ? ps_sample_stage(s, st, c, stage_kind(tail, st)) : c;
+    s.m3_count = 0u;
+    return true;
+}
+
+template <bool UseVSpec>
+bool op_m3x3_spec(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    uint32_t st = stage_of(in.dst);
+    ValueId n = s.b.make_f3(s.m3_dot[0], s.m3_dot[1], m3_row_dot(s, in));
+    ValueId e = UseVSpec
+        ? s.b.make_f3(s.b.extract_elt(s.t[st >= 2u ? st - 2u : 0u], 3u),
+                      s.b.extract_elt(s.t[st >= 1u ? st - 1u : 0u], 3u),
+                      s.b.extract_elt(s.t[st], 3u))
+        : v4_xyz(s.b, ps_read_src(s, in.src[1]));
+    ValueId nn = fmax_s(s.b, emit_fdot(s.m, s.b, n, n, 3u), s.m.c_float(1e-6f));
+    ValueId k = s.b.binop(Op::FMul, s.m.c_float(2.0f),
+                          s.b.binop(Op::FDiv, emit_fdot(s.m, s.b, n, e, 3u), nn));
+    ValueId r = s.b.binop(Op::FSub, s.b.binop(Op::FMul, n, splat_scalar(s.m, s.b, k, 3u)), e);
+    s.t[st] = ps_sample_stage(s, st, make_v4_3s(s.b, r, s.m.c_float(1.0f)), stage_kind(tail, st));
+    s.m3_count = 0u;
+    return true;
+}
+
 } // namespace
 } // namespace d3d8::kit
