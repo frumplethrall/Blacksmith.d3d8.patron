@@ -10,6 +10,11 @@
 namespace d3d8 {
 namespace {
 
+int fail_res(p_d3d8_wire_res_rep_t &out, int rc) noexcept {
+    out.status = rc;
+    return rc;
+}
+
 uint64_t next_retire(const bs_forge_sync_service_v1_t *sync) noexcept {
     if (sync && sync->vt && sync->vt->submitted_serial) {
         return sync->vt->submitted_serial(sync->sync);
@@ -88,6 +93,91 @@ ResourceMgr::TexEntry *ResourceMgr::find_tex(uint32_t dev_h, uint32_t h) noexcep
         if (t && t->dev_h == dev_h && t->handle == h) return t.get();
     }
     return nullptr;
+}
+
+int ResourceMgr::create_buf(const p_d3d8_wire_buf_create_req_t &req,
+                            p_d3d8_wire_res_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (req.byte_size == 0u || req.pool > P_D3D8_POOL_SYSTEMMEM ||
+        !deps_.devs || !deps_.devs->has_device(req.dev_h)) {
+        return fail_res(out, P_D3D8_ERR_INVALID);
+    }
+    auto entry = bs_mem::make_unique<BufEntry>();
+    if (!entry) return fail_res(out, P_D3D8_ERR_NOMEM);
+    entry->dev_h = req.dev_h;
+    entry->byte_size = req.byte_size;
+    entry->usage = req.usage;
+    entry->fvf = req.fvf;
+    entry->format = req.format;
+    entry->pool = req.pool;
+    entry->is_index = req.is_index;
+    if (req.pool != P_D3D8_POOL_SYSTEMMEM && deps_.res_svc && deps_.res_svc->vt &&
+        deps_.res_svc->vt->create_buf) {
+        entry->gpu = ForgeBufGuard(deps_.res_svc, deps_.sync_svc,
+            deps_.res_svc->vt->create_buf(deps_.res_svc->res, req.byte_size, nullptr, 0u));
+        if (!entry->gpu.valid()) return fail_res(out, P_D3D8_ERR_NOMEM);
+    }
+    if (req.pool != P_D3D8_POOL_DEFAULT) entry->shadow.resize(req.byte_size);
+    uint32_t h = 0u;
+    {
+        LockGuard guard(&lock_);
+        h = next_handle_++;
+        entry->handle = h;
+        bufs_.push_back(static_cast<bs_mem::Unique<BufEntry> &&>(entry));
+    }
+    if (req.pool == P_D3D8_POOL_DEFAULT) deps_.devs->add_default_pool_ref(req.dev_h, 1);
+    out = {P_D3D8_OK, h, 0u, 0u};
+    return P_D3D8_OK;
+}
+
+int ResourceMgr::destroy_buf(uint32_t dev_h, uint32_t buf_h) noexcept {
+    bool is_default = false;
+    {
+        LockGuard guard(&lock_);
+        size_t idx = bufs_.size();
+        for (size_t i = 0u; i < bufs_.size(); ++i) {
+            if (bufs_[i] && bufs_[i]->dev_h == dev_h && bufs_[i]->handle == buf_h) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx >= bufs_.size()) return P_D3D8_ERR_INVALID;
+        is_default = (bufs_[idx]->pool == P_D3D8_POOL_DEFAULT);
+        bufs_[idx] = static_cast<bs_mem::Unique<BufEntry> &&>(bufs_[bufs_.size() - 1u]);
+        bufs_.pop_back();
+    }
+    if (is_default && deps_.devs) deps_.devs->add_default_pool_ref(dev_h, -1);
+    return P_D3D8_OK;
+}
+
+int ResourceMgr::upload_buf(const p_d3d8_wire_buf_upload_req_t &req) noexcept {
+    if (req.data_ptr == 0ull || req.byte_size == 0u) return P_D3D8_ERR_INVALID;
+    const void *src = reinterpret_cast<const void *>(static_cast<uintptr_t>(req.data_ptr));
+    LockGuard guard(&lock_);
+    BufEntry *b = find_buf(req.dev_h, req.buf_h);
+    if (!b || req.offset > b->byte_size || req.byte_size > (b->byte_size - req.offset)) {
+        return P_D3D8_ERR_INVALID;
+    }
+    if (!b->shadow.empty()) {
+        bs_mem_copy(nullptr, b->shadow.data() + req.offset, b->byte_size - req.offset,
+                    src, req.byte_size);
+    }
+    if (!b->gpu.valid() || !deps_.res_svc || !deps_.res_svc->vt) return P_D3D8_OK;
+    if ((req.lock_flags & P_D3D8_LOCK_DISCARD) != 0u && req.offset == 0u &&
+        req.byte_size == b->byte_size && deps_.res_svc->vt->create_buf) {
+        ForgeBufGuard fresh(deps_.res_svc, deps_.sync_svc,
+            deps_.res_svc->vt->create_buf(deps_.res_svc->res, b->byte_size, src, req.byte_size));
+        if (fresh.valid()) {
+            b->gpu = static_cast<ForgeBufGuard &&>(fresh);
+            return P_D3D8_OK;
+        }
+    }
+    if (deps_.res_svc->vt->update_buf) {
+        int rc = deps_.res_svc->vt->update_buf(deps_.res_svc->res, b->gpu.id(),
+                                               req.offset, src, req.byte_size);
+        return (rc == 0) ? P_D3D8_OK : P_D3D8_ERR_INVALID;
+    }
+    return P_D3D8_OK;
 }
 
 } // namespace d3d8
