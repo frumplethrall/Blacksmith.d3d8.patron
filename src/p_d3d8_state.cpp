@@ -95,4 +95,75 @@ StateMgr::StateMgr(const StateDeps &deps) noexcept
     : devs_(deps.devs), lock_(BS_LOCK_INIT), impl_(bs_mem::make_unique<Impl>()) {}
 StateMgr::~StateMgr() noexcept = default;
 
+namespace {
+
+void rec_rs(StateBlock &sb, uint32_t s, uint32_t v) noexcept {
+    for (size_t i = 0u; i < sb.rs.size(); ++i) {
+        if (sb.rs[i].state == s) {
+            sb.rs[i].val = v;
+            return;
+        }
+    }
+    sb.rs.push_back(RsRec{s, v});
+}
+
+void rec_tss(StateBlock &sb, uint32_t stg, uint32_t t, uint32_t v) noexcept {
+    for (size_t i = 0u; i < sb.tss.size(); ++i) {
+        if (sb.tss[i].stage == stg && sb.tss[i].type == t) {
+            sb.tss[i].val = v;
+            return;
+        }
+    }
+    sb.tss.push_back(TssRec{stg, t, v});
+}
+
+} // namespace
+
+int StateMgr::set_rs(const p_d3d8_wire_rs_req_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.state >= kRsMax) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) rec_rs(*sb, req.state, req.value);
+        return P_D3D8_OK;
+    }
+    st->rs[req.state] = req.value;
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_rs(const p_d3d8_wire_rs_req_t &req, uint32_t &out_val) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.state >= kRsMax) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    out_val = st->rs[req.state];
+    return P_D3D8_OK;
+}
+
+int StateMgr::set_tss(const p_d3d8_wire_tss_req_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.stage >= kMaxStages || req.type >= kTssMax)
+        return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb))
+            rec_tss(*sb, req.stage, req.type, req.value);
+        return P_D3D8_OK;
+    }
+    st->tss[req.stage][req.type] = req.value;
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_tss(const p_d3d8_wire_tss_req_t &req, uint32_t &out_val) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.stage >= kMaxStages || req.type >= kTssMax)
+        return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    out_val = st->tss[req.stage][req.type];
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
