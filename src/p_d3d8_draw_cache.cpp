@@ -95,4 +95,101 @@ bool DrawEngine::Impl::ensure_gpu_init(const DrawDeps &d) noexcept {
     return true;
 }
 
+namespace {
+
+void copy_entry_name(char dst[48], const char *src) noexcept {
+    uint32_t i = 0u;
+    if (src) {
+        for (; i < 47u && src[i] != '\0'; ++i) dst[i] = src[i];
+    }
+    for (; i < 48u; ++i) dst[i] = '\0';
+}
+
+bool pso_key_eq(const PsoKey &a, const PsoKey &b) noexcept {
+    return a.vs_lib_raw == b.vs_lib_raw && a.fs_lib_raw == b.fs_lib_raw &&
+           a.color_fmt == b.color_fmt && a.depth_fmt == b.depth_fmt &&
+           a.sample_count == b.sample_count && a.blend_enable == b.blend_enable &&
+           a.blend_factors == b.blend_factors && a.write_mask == b.write_mask &&
+           a.pso_flags == b.pso_flags;
+}
+
+bool ds_desc_eq(const bs_core_ds_stencil_desc_t &a, const bs_core_ds_stencil_desc_t &b) noexcept {
+    return a.depth_compare_func == b.depth_compare_func &&
+           a.depth_write_enable == b.depth_write_enable &&
+           a.stencil_enable == b.stencil_enable &&
+           a.front.fail_op == b.front.fail_op &&
+           a.front.depth_fail_op == b.front.depth_fail_op &&
+           a.front.pass_op == b.front.pass_op &&
+           a.front.compare_func == b.front.compare_func &&
+           a.front.read_mask == b.front.read_mask &&
+           a.front.write_mask == b.front.write_mask;
+}
+
+} // namespace
+
+bool DrawEngine::Impl::tongs_upload(const DrawDeps &d, const void *src, uint32_t bytes,
+                                    bs_buf_id &out_buf, uint32_t &out_off) noexcept {
+    if (!ensure_gpu_init(d) || !src || bytes == 0u || !d.res_svc || !d.res_svc->vt->update_buf)
+        return false;
+    uint32_t aligned = (bytes + 15u) & ~15u;
+    uint32_t off = 0u, ridx = 0u, epoch = 0u;
+    if (bind_vt.stream_alloc(tongs_stream, aligned, &off, &ridx, &epoch) != 0) return false;
+    bs_buf_id hb = bind_vt.heap_buf(tongs);
+    if (!BS_BUF_ID_IS_VALID(hb)) return false;
+    if (d.res_svc->vt->update_buf(d.res_svc->res, hb, off, src, bytes) != 0) return false;
+    out_buf = hb;
+    out_off = off;
+    return true;
+}
+
+bs_pso_id DrawEngine::Impl::get_pso(const DrawDeps &d, const PsoKey &k,
+                                    const char *vs_e, const char *fs_e) noexcept {
+    for (size_t i = 0u; i < psos.size(); ++i) {
+        if (psos[i] && pso_key_eq(psos[i]->key, k)) return psos[i]->id;
+    }
+    if (!d.pso_svc || !d.pso_svc->vt || !d.pso_svc->vt->submit_pso) return bs_pso_id{};
+    bs_core_pso_desc_t desc{};
+    bs_mem::zero_obj(desc);
+    desc.color_format = k.color_fmt;
+    desc.depth_format = k.depth_fmt;
+    desc.sample_count = k.sample_count > 0u ? k.sample_count : 1u;
+    desc.blend_enable = k.blend_enable;
+    desc.blend_factors = k.blend_factors;
+    desc.color_write_mask = k.write_mask;
+    desc.pso_flags = k.pso_flags;
+    copy_entry_name(desc.vs_entry, vs_e);
+    copy_entry_name(desc.fs_entry, fs_e);
+    bs_lib_id vl{k.vs_lib_raw};
+    bs_lib_id fl{k.fs_lib_raw};
+    bs_pso_id pid = d.pso_svc->vt->submit_pso(d.pso_svc->shader, &desc, vl, fl,
+                                              nullptr, 0u, nullptr, 0u);
+    if (BS_PSO_ID_IS_VALID(pid) && d.pso_svc->vt->flush_compiles) {
+        d.pso_svc->vt->flush_compiles(d.pso_svc->shader);
+    }
+    if (!BS_PSO_ID_IS_VALID(pid)) return bs_pso_id{};
+    auto ent = bs_mem::make_unique<PsoEntry>();
+    if (ent) {
+        ent->key = k;
+        ent->id = pid;
+        psos.push_back(std::move(ent));
+    }
+    return pid;
+}
+
+bs_ds_id DrawEngine::Impl::get_ds(const DrawDeps &d, const bs_core_ds_stencil_desc_t &desc) noexcept {
+    for (size_t i = 0u; i < dss.size(); ++i) {
+        if (dss[i] && ds_desc_eq(dss[i]->desc, desc)) return dss[i]->id;
+    }
+    if (!d.pso_svc || !d.pso_svc->vt || !d.pso_svc->vt->create_ds) return bs_ds_id{};
+    bs_ds_id dsid = d.pso_svc->vt->create_ds(d.pso_svc->shader, &desc);
+    if (!BS_DS_ID_IS_VALID(dsid)) return bs_ds_id{};
+    auto ent = bs_mem::make_unique<DsEntry>();
+    if (ent) {
+        bs_mem::copy_obj(ent->desc, desc);
+        ent->id = dsid;
+        dss.push_back(std::move(ent));
+    }
+    return dsid;
+}
+
 } // namespace d3d8
