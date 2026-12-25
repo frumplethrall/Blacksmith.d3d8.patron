@@ -316,6 +316,52 @@ typedef struct p_d3d8_wire_gamma {
     uint16_t blue[256];
 } p_d3d8_wire_gamma_t;
 
+/* Group C (30..40): buffers, 2D/Cube/Volume textures, copies, palettes & RT bind. */
+typedef struct p_d3d8_wire_res_rep {
+    int32_t  status;
+    uint32_t handle, resolved_levels, reserved;
+} p_d3d8_wire_res_rep_t;
+
+typedef struct p_d3d8_wire_buf_create_req {
+    uint32_t dev_h, byte_size, usage, fvf;
+    uint32_t format, pool, is_index, reserved;
+} p_d3d8_wire_buf_create_req_t;
+
+typedef struct p_d3d8_wire_buf_upload_req {
+    uint64_t data_ptr; /* qword 0: zero-copy BS_WPB_PTR_MASK_IN(0u) guest pointer */
+    uint32_t dev_h, buf_h, offset, byte_size;
+    uint32_t lock_flags, reserved;
+} p_d3d8_wire_buf_upload_req_t;
+
+typedef struct p_d3d8_wire_tex_create_req {
+    uint32_t dev_h, kind, width, height;
+    uint32_t depth, levels, usage, format;
+    uint32_t pool, msaa, lockable, reserved;
+} p_d3d8_wire_tex_create_req_t;
+
+typedef struct p_d3d8_wire_tex_upload_req {
+    uint64_t data_ptr; /* qword 0: zero-copy BS_WPB_PTR_MASK_IN(0u) guest pointer */
+    uint32_t dev_h, tex_h, mip, slice;
+    uint32_t x, y, width, height;
+    uint32_t row_pitch, byte_size, flags, reserved;
+} p_d3d8_wire_tex_upload_req_t;
+
+typedef struct p_d3d8_wire_tex_copy_req {
+    uint32_t dev_h, src_h, dst_h, flags;
+    uint32_t src_mip, src_slice, dst_mip, dst_slice;
+    uint32_t src_x, src_y, dst_x, dst_y;
+    uint32_t width, height;
+} p_d3d8_wire_tex_copy_req_t;
+
+typedef struct p_d3d8_wire_palette {
+    uint32_t dev_h, palette_idx, flags, reserved;
+    uint32_t entries[256];
+} p_d3d8_wire_palette_t;
+
+typedef struct p_d3d8_wire_rt_set_req {
+    uint32_t dev_h, rt_h, ds_h, flags;
+} p_d3d8_wire_rt_set_req_t;
+
 static_assert(sizeof(p_d3d8_wire_ping_req_t) == 8u, "ping_req must be 8 bytes");
 static_assert(sizeof(p_d3d8_wire_ping_rep_t) == 32u, "ping_rep must be 32 bytes");
 static_assert(sizeof(p_d3d8_wire_noop_req_t) == 8u, "noop_req must be 8 bytes");
@@ -332,6 +378,14 @@ static_assert(sizeof(p_d3d8_wire_dev_reset_req_t) == 72u, "dev_reset_req must be
 static_assert(sizeof(p_d3d8_wire_handle_req_t) == 8u, "handle_req must be 8 bytes");
 static_assert(sizeof(p_d3d8_wire_present_req_t) == 56u, "present_req must be 56 bytes");
 static_assert(sizeof(p_d3d8_wire_gamma_t) == 1552u, "gamma must be 1552 bytes");
+static_assert(sizeof(p_d3d8_wire_res_rep_t) == 16u, "res_rep must be 16 bytes");
+static_assert(sizeof(p_d3d8_wire_buf_create_req_t) == 32u, "buf_create_req must be 32 bytes");
+static_assert(sizeof(p_d3d8_wire_buf_upload_req_t) == 32u, "buf_upload_req must be 32 bytes");
+static_assert(sizeof(p_d3d8_wire_tex_create_req_t) == 48u, "tex_create_req must be 48 bytes");
+static_assert(sizeof(p_d3d8_wire_tex_upload_req_t) == 56u, "tex_upload_req must be 56 bytes");
+static_assert(sizeof(p_d3d8_wire_tex_copy_req_t) == 56u, "tex_copy_req must be 56 bytes");
+static_assert(sizeof(p_d3d8_wire_palette_t) == 1040u, "palette must be 1040 bytes");
+static_assert(sizeof(p_d3d8_wire_rt_set_req_t) == 16u, "rt_set_req must be 16 bytes");
 
 #ifdef __cplusplus
 }
