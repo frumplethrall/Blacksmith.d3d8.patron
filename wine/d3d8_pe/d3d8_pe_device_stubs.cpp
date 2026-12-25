@@ -7,10 +7,6 @@
 
 namespace d3d8::pe {
 
-HRESULT STDMETHODCALLTYPE DeviceObject::BeginScene() { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::EndScene() { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::Clear(DWORD, const D3DRECT *, DWORD, D3DCOLOR,
-                                              float, DWORD) { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE DeviceObject::SetTransform(D3DTRANSFORMSTATETYPE,
                                                      const D3DMATRIX *) { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE DeviceObject::GetTransform(D3DTRANSFORMSTATETYPE,
@@ -62,40 +58,5 @@ HRESULT STDMETHODCALLTYPE DeviceObject::ValidateDevice(DWORD *passes) {
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE DeviceObject::GetInfo(DWORD, void *, DWORD) { return S_FALSE; }
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) {
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawIndexedPrimitive(D3DPRIMITIVETYPE, UINT, UINT,
-                                                             UINT, UINT) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawPrimitiveUP(D3DPRIMITIVETYPE, UINT, const void *,
-                                                        UINT) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE, UINT, UINT, UINT,
-                                                               const void *, D3DFORMAT,
-                                                               const void *, UINT) {
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::ProcessVertices(UINT, UINT, UINT,
-                                                        IDirect3DVertexBuffer8 *, DWORD) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetStreamSource(UINT, IDirect3DVertexBuffer8 *, UINT) {
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetStreamSource(UINT, IDirect3DVertexBuffer8 **, UINT *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetIndices(IDirect3DIndexBuffer8 *, UINT) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::GetIndices(IDirect3DIndexBuffer8 **, UINT *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawRectPatch(UINT, const float *,
-                                                      const D3DRECTPATCH_INFO *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DrawTriPatch(UINT, const float *,
-                                                     const D3DTRIPATCH_INFO *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DeletePatch(UINT) { return D3D_OK; }
 
 } // namespace d3d8::pe
