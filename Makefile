@@ -17,13 +17,16 @@ OBJ             := $(BUILD)/obj
 BUNDLE          := $(BUILD)/$(PATRON_NAME).patron
 BUNDLE_BIN      := $(BUNDLE)/Contents/MacOS/$(PATRON_NAME)
 
-HOST_CXX_SRCS := src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
+HOST_CXX_SRCS := src/p_d3d8_caps.cpp src/p_d3d8_device.cpp src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
 HOST_OBJS     := $(patsubst src/%.cpp,$(OBJ)/%.o,$(HOST_CXX_SRCS))
 ENTRY_OBJ     := $(OBJ)/p_entry_$(PATRON_NAME).o
 HOST_CXXFLAGS := $(BS_PATRON_CXXFLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -Iinclude -Isrc
 
 PE_DIR        := wine/d3d8_pe
-PE_CXX_SRCS   := $(PE_DIR)/d3d8_pe_bridge.cpp $(PE_DIR)/d3d8_pe_d3d.cpp $(PE_DIR)/d3d8_pe_exports.cpp
+PE_CXX_SRCS   := $(PE_DIR)/d3d8_pe_bridge.cpp $(PE_DIR)/d3d8_pe_conv.cpp \
+                 $(PE_DIR)/d3d8_pe_surface.cpp $(PE_DIR)/d3d8_pe_swapchain.cpp \
+                 $(PE_DIR)/d3d8_pe_device.cpp $(PE_DIR)/d3d8_pe_device_stubs.cpp \
+                 $(PE_DIR)/d3d8_pe_d3d.cpp $(PE_DIR)/d3d8_pe_exports.cpp
 PE_I386_CXX   := $(subst i686-w64-mingw32-gcc,i686-w64-mingw32-g++,$(BS_PE_I386_CC))
 PE_CXXFLAGS   := -O2 -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-builtin \
                  -Wall -Wextra -Werror -I"$(BS_SDK_WINE_INCDIR)" -I"$(BS_SDK_INCDIR)" -Iinclude -I$(PE_DIR)
