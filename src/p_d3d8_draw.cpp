@@ -141,6 +141,21 @@ bool bind_argbuf_45(const DrawDeps &d, DrawImpl &im,
     return im.bind_vt.table_bind(im.tongs, ctx.enc, kDrawArgBufSlot, hb, arg_off) == 0;
 }
 
+bool has_vertex_source(const DrawDeps &d, uint32_t dev_h, const ResolvedDrawState &ds,
+                       const DrawOverride &ov, bool is_custom_vs) noexcept {
+    if (BS_BUF_ID_IS_VALID(ov.vtx0_buf)) return true;
+    if (!d.res) return false;
+    if (!is_custom_vs) {
+        return ds.vb_h[0] != 0u && BS_BUF_ID_IS_VALID(d.res->lookup_buf(dev_h, ds.vb_h[0]));
+    }
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        if (ds.vb_h[s] != 0u && BS_BUF_ID_IS_VALID(d.res->lookup_buf(dev_h, ds.vb_h[s]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
                   uint32_t prim_type, const DrawOverride &ov, ResolvedDrawState &ds) noexcept {
     if (prim_type < 1u || prim_type > 6u || !d.state || !d.shaders) return false;
@@ -164,6 +179,7 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     if (ov.vtx0_stride > 0u) ds.vs_u.stream_strides[0] = ov.vtx0_stride;
     ResolvedShaders sh{};
     if (d.shaders->resolve_draw_shaders(ctx.dev_h, ds.ffp_key, sh) != P_D3D8_OK) return false;
+    if (!has_vertex_source(d, ctx.dev_h, ds, ov, sh.is_custom_vs)) return false;
     PsoKey pk{sh.vs_lib.raw, sh.fs_lib.raw, t.color_fmt, t.depth_fmt, 1u,
               ds.blend_enable, ds.blend_factors, ds.write_mask, kPrimTbl[prim_type].topo_flag};
     if (ds.ffp_key.alpha_test_en) pk.pso_flags |= BS_CORE_PSO_FLAG_FS_DISCARD;
