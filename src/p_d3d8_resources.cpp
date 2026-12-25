@@ -319,4 +319,76 @@ int ResourceMgr::blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t 
     return P_D3D8_OK;
 }
 
+int ResourceMgr::upload_tex(const p_d3d8_wire_tex_upload_req_t &req) noexcept {
+    if (req.data_ptr == 0ull || req.width == 0u || req.height == 0u) return P_D3D8_ERR_INVALID;
+    const auto *src = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(req.data_ptr));
+    LockGuard guard(&lock_);
+    TexEntry *tex = find_tex(req.dev_h, req.tex_h);
+    const FormatDesc *fmt = tex ? find_format(tex->format) : nullptr;
+    if (!tex || !fmt || req.mip >= tex->levels) return P_D3D8_ERR_INVALID;
+    uint32_t src_pitch = req.row_pitch ? req.row_pitch : calc_row_pitch(*fmt, req.width);
+    uint32_t dst_pitch = calc_dst_row_pitch(*fmt, req.width);
+    uint32_t rows = (req.height + fmt->block_dim - 1u) / fmt->block_dim;
+    if (rows == 0u) rows = 1u;
+    if (req.mip == 0u && req.slice == 0u && !tex->shadow.empty() && req.x == 0u && req.y == 0u &&
+        req.width == tex->width && req.height == tex->height) {
+        uint32_t dst_s = calc_row_pitch(*fmt, tex->width);
+        for (uint32_t y = 0u; y < rows; ++y) {
+            bs_mem_copy(nullptr, tex->shadow.data() + static_cast<size_t>(y) * dst_s, dst_s,
+                        src + static_cast<size_t>(y) * src_pitch, dst_s);
+        }
+    }
+    if (!tex->gpu.valid()) return P_D3D8_OK;
+    if ((fmt->flags & kFmtConv) != 0u) {
+        bs_mem::Vec<uint8_t> tmp(static_cast<size_t>(dst_pitch) * req.height);
+        const uint32_t *pal = nullptr;
+        PalBank *pb = find_or_add_pal(req.dev_h, false);
+        if (pb && pb->current_idx < pb->slots.size() && pb->slots[pb->current_idx].valid) {
+            pal = pb->slots[pb->current_idx].entries;
+        }
+        ConvertRect cr{fmt, src, src_pitch, tmp.data(), dst_pitch, req.width, req.height, pal};
+        if (!convert_surface_rows(cr)) return P_D3D8_ERR_UNSUPP;
+        return blit_buf_to_tex(*tex, tmp.data(), static_cast<uint32_t>(tmp.size()), req, dst_pitch);
+    }
+    uint32_t need = dst_pitch * rows;
+    if (src_pitch == dst_pitch && req.byte_size >= need) {
+        return blit_buf_to_tex(*tex, src, need, req, dst_pitch);
+    }
+    bs_mem::Vec<uint8_t> packed(need);
+    for (uint32_t y = 0u; y < rows; ++y) {
+        bs_mem_copy(nullptr, packed.data() + static_cast<size_t>(y) * dst_pitch, dst_pitch,
+                    src + static_cast<size_t>(y) * src_pitch, dst_pitch);
+    }
+    return blit_buf_to_tex(*tex, packed.data(), need, req, dst_pitch);
+}
+
+int ResourceMgr::blit_tex_to_tex(bs_tex_id src, bs_tex_id dst,
+                                 const p_d3d8_wire_tex_copy_req_t &req) noexcept {
+    if (!BS_TEX_ID_IS_VALID(src) || !BS_TEX_ID_IS_VALID(dst) ||
+        !deps_.frame_svc || !deps_.disp_svc || !deps_.frame_svc->vt->emit_blit_copy) {
+        return P_D3D8_OK;
+    }
+    ForgeEncGuard enc(deps_.frame_svc);
+    struct bs_core_cmd_enc *raw = enc.get();
+    if (!raw) return P_D3D8_ERR_NOMEM;
+    deps_.frame_svc->vt->enc_begin(raw);
+    bs_anvil_blit_ids_t ids{};
+    ids.src_tex = src;
+    ids.dst_tex = dst;
+    bs_core_blit_copy_t cp{};
+    cp.copy_kind = 3u;
+    cp.src_offset = (req.src_x & 0xFFFFu) | ((req.src_y & 0xFFFFu) << 16);
+    cp.dst_offset = (req.dst_x & 0xFFFFu) | ((req.dst_y & 0xFFFFu) << 16);
+    cp.width = req.width;
+    cp.height = req.height;
+    cp.reserved = BS_CORE_T2T_PACK(req.src_mip, req.src_slice, req.dst_mip, req.dst_slice);
+    deps_.frame_svc->vt->emit_blit_copy(deps_.frame_svc->anvil, raw, &ids, &cp);
+    deps_.frame_svc->vt->enc_end(raw);
+    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, 0ull);
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
