@@ -7,6 +7,35 @@
 #include "p_d3d8_device.hpp"
 
 namespace d3d8 {
+namespace {
+
+bool build_ps_tail(const FfpKey &fk, const uint8_t tex_kinds[kMaxStages],
+                   PsTailKey &tk, FfpKey &tail) noexcept {
+    bs_mem::zero_obj(tk);
+    bs_mem::zero_obj(tail);
+    tk.alpha_test_en = tail.alpha_test_en = fk.alpha_test_en ? 1u : 0u;
+    tk.alpha_func = tail.alpha_func = tk.alpha_test_en ? fk.alpha_func : 0u;
+    tk.fog_en = tail.fog_en = fk.fog_en ? 1u : 0u;
+    tk.flat_shade = tail.flat_shade = fk.flat_shade ? 1u : 0u;
+    bool non_def = (tk.alpha_test_en | tk.fog_en | tk.flat_shade) != 0u;
+    for (uint32_t s = 0u; s < 6u; ++s) {
+        uint8_t k = tex_kinds ? tex_kinds[s] : 0u;
+        if (k == P_D3D8_TEX_KIND_CUBE || k == P_D3D8_TEX_KIND_VOLUME) {
+            tk.tex_kind[s] = tail.stages[s].tex_kind = k;
+            non_def = true;
+        }
+    }
+    return non_def;
+}
+
+bs_lib_id find_ps_var(const PsSlot &s, const PsTailKey &tk) noexcept {
+    for (size_t i = 0u; i < s.variants.size(); ++i) {
+        if (s.variants[i] && s.variants[i]->key.eq(tk)) return s.variants[i]->lib;
+    }
+    return {};
+}
+
+} // namespace
 
 uint32_t ShaderMgr::active_vs_handle(uint32_t dev_h) noexcept {
     if (!impl_) return 0u;
@@ -15,7 +44,56 @@ uint32_t ShaderMgr::active_vs_handle(uint32_t dev_h) noexcept {
     return b ? b->active_vs : 0u;
 }
 
+int ShaderMgr::resolve_ps_variant(uint32_t dev_h, uint32_t ps_h, const FfpKey &ffp_key,
+                                  const uint8_t tex_kinds[kMaxStages],
+                                  bs_lib_id &out_lib) noexcept {
+    out_lib = {};
+    PsTailKey tk;
+    FfpKey tail;
+    bool need_var = build_ps_tail(ffp_key, tex_kinds, tk, tail);
+    bs_mem::Vec<uint32_t> code;
+    {
+        LockGuard g(&lock_);
+        PsSlot *s = impl_->find_ps_slot(dev_h, ps_h);
+        if (!s) return P_D3D8_OK;
+        if (!need_var || s->code.empty()) {
+            out_lib = s->lib;
+            return P_D3D8_OK;
+        }
+        out_lib = find_ps_var(*s, tk);
+        if (BS_LIB_ID_IS_VALID(out_lib)) return P_D3D8_OK;
+        code.resize(s->code.size());
+        if (code.size() != s->code.size()) return P_D3D8_ERR_NOMEM;
+        bs_mem_copy(nullptr, code.data(), code.size() * 4u, s->code.data(), code.size() * 4u);
+    }
+    AirModule air;
+    int rc = kit_.compile_ps1x(code.data(), static_cast<uint32_t>(code.size()), tail, air);
+    if (rc != P_D3D8_OK) return rc;
+    bs_lib_id lid = submit_air_lib(air.air);
+    if (!BS_LIB_ID_IS_VALID(lid)) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    PsSlot *s = impl_->find_ps_slot(dev_h, ps_h);
+    if (!s || BS_LIB_ID_IS_VALID(out_lib = find_ps_var(*s, tk))) {
+        release_lib(lid);
+        return P_D3D8_OK;
+    }
+    auto nv = bs_mem::make_unique<PsVariant>();
+    if (nv) {
+        bs_mem::copy_obj(nv->key, tk);
+        nv->lib = lid;
+        size_t prev = s->variants.size();
+        s->variants.push_back(static_cast<bs_mem::Unique<PsVariant> &&>(nv));
+        if (s->variants.size() > prev) {
+            out_lib = lid;
+            return P_D3D8_OK;
+        }
+    }
+    release_lib(lid);
+    return P_D3D8_ERR_NOMEM;
+}
+
 int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
+                                    const uint8_t tex_kinds[kMaxStages],
                                     ResolvedShaders &out) noexcept {
     bs_mem::zero_obj(out);
     if (!impl_ || !devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
@@ -43,16 +121,11 @@ int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
                     }
                 }
             }
-            if (b->active_ps != 0u) {
-                for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
-                    const PsSlot *s = impl_->ps_slots[i].get();
-                    if (s && s->dev_h == dev_h && s->handle == b->active_ps) {
-                        custom_ps = s->lib;
-                        break;
-                    }
-                }
-            }
         }
+    }
+    if (out.active_ps != 0u) {
+        int rc = resolve_ps_variant(dev_h, out.active_ps, ffp_key, tex_kinds, custom_ps);
+        if (rc != P_D3D8_OK) return rc;
     }
     bool need_ffp = !BS_LIB_ID_IS_VALID(custom_vs) || !BS_LIB_ID_IS_VALID(custom_ps);
     LibPair ffp{};

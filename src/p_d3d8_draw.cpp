@@ -183,7 +183,7 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     if (d.state->build_draw_state(in, ds) != P_D3D8_OK) return false;
     if (ov.vtx0_stride > 0u) ds.vs_u.stream_strides[0] = ov.vtx0_stride;
     ResolvedShaders sh{};
-    if (d.shaders->resolve_draw_shaders(ctx.dev_h, ds.ffp_key, sh) != P_D3D8_OK) return false;
+    if (d.shaders->resolve_draw_shaders(ctx.dev_h, ds.ffp_key, in.tex_kinds, sh) != P_D3D8_OK) return false;
     if (!has_vertex_source(d, ctx.dev_h, ds, ov, sh.is_custom_vs || (sh.active_vs & 1u) != 0u)) {
         return false;
     }

@@ -71,6 +71,7 @@ public:
                              LibPair &out) noexcept;
     uint32_t active_vs_handle(uint32_t dev_h) noexcept;
     int      resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
+                                  const uint8_t tex_kinds[kMaxStages],
                                   ResolvedShaders &out) noexcept;
     int      get_util_pair(UtilShaderKind kind, LibPair &out) noexcept;
 
@@ -81,6 +82,9 @@ private:
     bs_lib_id submit_air_lib(const bs_mem::Vec<uint8_t> &air) const noexcept;
     void      release_lib(bs_lib_id &lid) const noexcept;
     void      release_ps_slot_libs(size_t idx) const noexcept;
+    int       resolve_ps_variant(uint32_t dev_h, uint32_t ps_h, const FfpKey &ffp_key,
+                                 const uint8_t tex_kinds[kMaxStages],
+                                 bs_lib_id &out_lib) noexcept;
 
     const bs_forge_shader_service_v1_t *shader_;
     const bs_forge_sync_service_v1_t   *sync_;
