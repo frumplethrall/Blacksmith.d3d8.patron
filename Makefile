@@ -18,8 +18,11 @@ BUNDLE          := $(BUILD)/$(PATRON_NAME).patron
 BUNDLE_BIN      := $(BUNDLE)/Contents/MacOS/$(PATRON_NAME)
 
 HOST_CXX_SRCS := src/p_d3d8_caps.cpp src/p_d3d8_convert.cpp src/p_d3d8_device.cpp \
-                 src/p_d3d8_resources.cpp src/p_d3d8_shaders.cpp src/p_d3d8_rpc.cpp \
-                 src/p_d3d8_patron.cpp
+                 src/p_d3d8_resources.cpp src/p_d3d8_resources_io.cpp \
+                 src/p_d3d8_shaders.cpp src/p_d3d8_shaders_resolve.cpp \
+                 src/p_d3d8_state.cpp src/p_d3d8_state_sb.cpp src/p_d3d8_state_pack.cpp \
+                 src/p_d3d8_draw_cache.cpp src/p_d3d8_draw.cpp src/p_d3d8_patch.cpp \
+                 src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
 KIT_CXX_SRCS  := kit_d3d8/p_d3d8_kit_vdecl.cpp kit_d3d8/p_d3d8_kit_util.cpp \
                  kit_d3d8/p_d3d8_kit_vs11.cpp kit_d3d8/p_d3d8_kit_ps1x.cpp \
                  kit_d3d8/p_d3d8_kit_ps1x_tex.cpp kit_d3d8/p_d3d8_kit_ffp_vs.cpp \
