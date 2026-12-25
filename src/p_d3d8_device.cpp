@@ -281,4 +281,33 @@ int DeviceMgr::destroy_swapchain(uint32_t dev_h, uint32_t sc_h) noexcept {
     return P_D3D8_OK;
 }
 
+int DeviceMgr::set_gamma(const p_d3d8_wire_gamma_t &req) noexcept {
+    LockGuard guard(&lock_);
+    SwapChainSlot *sc = find_sc(req.dev_h, req.sc_h);
+    if (!sc) return P_D3D8_ERR_INVALID;
+    bs_mem::copy_obj(sc->gamma, req);
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::get_gamma(uint32_t dev_h, uint32_t sc_h,
+                         p_d3d8_wire_gamma_t &out) noexcept {
+    LockGuard guard(&lock_);
+    SwapChainSlot *sc = find_sc(dev_h, sc_h);
+    if (!sc) return P_D3D8_ERR_INVALID;
+    bs_mem::copy_obj(out, sc->gamma);
+    return P_D3D8_OK;
+}
+
+void DeviceMgr::add_default_pool_ref(uint32_t dev_h, int32_t delta) noexcept {
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(dev_h);
+    if (!dev) return;
+    if (delta > 0) {
+        dev->default_live += static_cast<uint32_t>(delta);
+    } else if (delta < 0) {
+        uint32_t sub = static_cast<uint32_t>(-delta);
+        dev->default_live = (dev->default_live > sub) ? (dev->default_live - sub) : 0u;
+    }
+}
+
 } // namespace d3d8
