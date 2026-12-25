@@ -3,6 +3,8 @@
  * Encapsulated C++20 Direct3D 8 Patron lifecycle and Forge capability desk.
  */
 #include "p_d3d8_contract.h"
+#include "p_d3d8_caps.hpp"
+#include "p_d3d8_device.hpp"
 #include "p_d3d8_rpc.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
@@ -12,8 +14,10 @@
 #include <cstddef>
 
 struct p_d3d8_ctx {
-    bs_mem::Unique<d3d8::RpcRouter> rpc;
-    p_d3d8_service_v1_t             pub_svc;
+    bs_mem::Unique<d3d8::CapsOracle> caps;
+    bs_mem::Unique<d3d8::DeviceMgr>  devs;
+    bs_mem::Unique<d3d8::RpcRouter>  rpc;
+    p_d3d8_service_v1_t              pub_svc;
 };
 
 namespace {
@@ -40,10 +44,12 @@ int register_cap(const bs_forge_services_v1_t *svc, uint32_t domain, const char 
     return svc->register_capability(svc->host_ctx, svc->self_service_id, &desc);
 }
 
-uint64_t query_temper_vram(const bs_forge_services_v1_t *svc) noexcept {
-    const bs_forge_temper_service_v1_t *tsvc = bs_forge_lookup_temper_v1(svc);
-    if (!tsvc || !tsvc->profile) return 0ull;
-    return tsvc->profile->win_gpu.effective_vram_bytes;
+void announce_active_patron(const bs_forge_window_service_v1_t *win) noexcept {
+    constexpr size_t kMinSz = offsetof(bs_forge_window_service_v1_t, set_active_patron) +
+                              sizeof(win->set_active_patron);
+    if (win && win->size >= kMinSz && win->set_active_patron) {
+        win->set_active_patron(win->ctx, "d3d8", "0.3.0.0");
+    }
 }
 
 int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
@@ -51,8 +57,24 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     auto host = bs_mem::make_unique<p_d3d8_ctx>();
     if (!host) return BS_FORGE_ERR_NOMEM;
 
-    d3d8::RpcDeps deps{query_temper_vram(svc)};
-    host->rpc = bs_mem::make_unique<d3d8::RpcRouter>(deps);
+    const bs_forge_temper_service_v1_t *tsvc = bs_forge_lookup_temper_v1(svc);
+    const bs_temper_profile_t *temper = tsvc ? tsvc->profile : nullptr;
+    const bs_forge_window_service_v1_t *win = bs_forge_lookup_window_v1(svc);
+
+    d3d8::CapsDeps caps_deps{temper, win};
+    host->caps = bs_mem::make_unique<d3d8::CapsOracle>(caps_deps);
+    if (!host->caps) return BS_FORGE_ERR_NOMEM;
+
+    d3d8::DeviceDeps dev_deps{
+        bs_forge_lookup_resource_v1(svc), bs_forge_lookup_display_v1(svc),
+        bs_forge_lookup_sync_v1(svc), win, host->caps.get(),
+    };
+    host->devs = bs_mem::make_unique<d3d8::DeviceMgr>(dev_deps);
+    if (!host->devs) return BS_FORGE_ERR_NOMEM;
+
+    uint64_t vram = temper ? temper->win_gpu.effective_vram_bytes : 0ull;
+    d3d8::RpcDeps rpc_deps{vram, host->caps.get(), host->devs.get()};
+    host->rpc = bs_mem::make_unique<d3d8::RpcRouter>(rpc_deps);
     if (!host->rpc) return BS_FORGE_ERR_NOMEM;
 
     bs_mem::zero_obj(host->pub_svc);
@@ -70,6 +92,7 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
                       BS_GUEST_RPC_ABI_V1, rpc_ptr);
     if (rc != BS_FORGE_OK) return rc;
 
+    announce_active_patron(win);
     *out_ctx = host.release();
     return BS_FORGE_OK;
 }
