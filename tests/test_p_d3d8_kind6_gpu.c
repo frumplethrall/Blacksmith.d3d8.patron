@@ -160,3 +160,75 @@ static int check_state_blocks(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev
     (void)rpc_do(rpc, P_D3D8_OP_SB_CMD, &dl2, sizeof(dl2), &st, sizeof(st));
     return set_rs(rpc, dev_h, 22u, 1u) == 0 ? 0 : 34;
 }
+
+static int check_3d_lit_tex_fan(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    p_d3d8_wire_res_rep_t tr, vr, ir;
+    p_d3d8_wire_status_rep_t st;
+    p_d3d8_wire_tex_create_req_t tq = {
+        dev_h, P_D3D8_TEX_KIND_2D, 2u, 2u, 1u, 1u, 0u, P_D3D8_FMT_A8R8G8B8,
+        P_D3D8_POOL_MANAGED, 0u, 0u, 0u,
+    };
+    uint32_t gpx[4] = {0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u};
+    if (rpc_do(rpc, P_D3D8_OP_TEX_CREATE, &tq, sizeof(tq), &tr, sizeof(tr)) != 0) return 40;
+    p_d3d8_wire_tex_upload_req_t tu = {
+        (uint64_t)(uintptr_t)gpx, dev_h, tr.handle, 0u, 0u, 0u, 0u, 2u, 2u, 8u, 16u, 0u, 0u,
+    };
+    p_d3d8_wire_buf_create_req_t vq = {dev_h, 128u, 0u, 0x112u, 0u, P_D3D8_POOL_MANAGED, 0u, 0u};
+    p_d3d8_wire_buf_create_req_t iq = {dev_h, 8u, 0u, 0u, 101u, P_D3D8_POOL_MANAGED, 1u, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_TEX_UPLOAD, &tu, sizeof(tu), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &vq, sizeof(vq), &vr, sizeof(vr)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &iq, sizeof(iq), &ir, sizeof(ir)) != 0) return 41;
+    float vd[32] = {
+        -1, -1, 0.5f, 0, 0, -1, 0, 0,  1, -1, 0.5f, 0, 0, -1, 1, 0,
+         1,  1, 0.5f, 0, 0, -1, 1, 1, -1,  1, 0.5f, 0, 0, -1, 0, 1,
+    };
+    uint16_t id[4] = {0, 1, 2, 3};
+    p_d3d8_wire_buf_upload_req_t vu = {(uint64_t)(uintptr_t)vd, dev_h, vr.handle, 0u, 128u, 0u, 0u};
+    p_d3d8_wire_buf_upload_req_t iu = {(uint64_t)(uintptr_t)id, dev_h, ir.handle, 0u, 8u, 0u, 0u};
+    p_d3d8_wire_material_t mat;
+    memset(&mat, 0, sizeof(mat));
+    mat.dev_h = dev_h;
+    mat.diffuse[0] = mat.diffuse[1] = mat.diffuse[2] = mat.diffuse[3] = 1.0f;
+    p_d3d8_wire_light_t lt;
+    memset(&lt, 0, sizeof(lt));
+    lt.dev_h = dev_h;
+    lt.type = 3u;
+    lt.diffuse[0] = lt.diffuse[1] = lt.diffuse[2] = lt.diffuse[3] = 1.0f;
+    lt.dir[2] = 1.0f;
+    p_d3d8_wire_rs_req_t len = {dev_h, 0u, 1u, 0u};
+    p_d3d8_wire_tss_req_t tb = {dev_h, 0u, 1u, tr.handle}, t0 = {dev_h, 0u, 1u, 4u};
+    p_d3d8_wire_stream_req_t vs = {dev_h, 0u, vr.handle, 32u}, is = {dev_h, 0u, ir.handle, 0u};
+    p_d3d8_wire_stream_req_t sr;
+    p_d3d8_wire_handle_req_t fvf = {dev_h, 0x112u}, dh = {dev_h, 0u};
+    p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 1u, 0xFF000000u, 1.0f, 0u};
+    p_d3d8_wire_draw_req_t dr = {dev_h, 6u, 0u, 2u, 4u, 0u, 0u, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &vu, sizeof(vu), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &iu, sizeof(iu), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_MATERIAL_SET, &mat, sizeof(mat), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_LIGHT_SET, &lt, sizeof(lt), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_LIGHT_ENABLE, &len, sizeof(len), &st, sizeof(st)) != 0 ||
+        set_rs(rpc, dev_h, 137u, 1u) != 0 || set_rs(rpc, dev_h, 139u, 0u) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb, sizeof(tb), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_TSS_SET, &t0, sizeof(t0), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_STREAM_SET, &vs, sizeof(vs), &sr, sizeof(sr)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_INDICES_SET, &is, sizeof(is), &sr, sizeof(sr)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &fvf, sizeof(fvf), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_INDEXED, &dr, sizeof(dr), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) != 0) return 42;
+    uint8_t px[4] = {0, 0, 0, 0};
+    int bad = readback_center(rpc, dev_h, px);
+    p_d3d8_wire_tss_req_t tu0 = {dev_h, 0u, 1u, 0u};
+    p_d3d8_wire_handle_req_t h1 = {dev_h, tr.handle}, h2 = {dev_h, vr.handle}, h3 = {dev_h, ir.handle};
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tu0, sizeof(tu0), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_DESTROY, &h1, sizeof(h1), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &h2, sizeof(h2), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &h3, sizeof(h3), &st, sizeof(st));
+    if (bad != 0) return 43;
+    if (!near_u8(px[0], 0, 3) || !near_u8(px[1], 255, 3) || !near_u8(px[2], 0, 3)) {
+        fprintf(stderr, "3d lit/tex fan mismatch BGRA=(%u,%u,%u,%u)\n", px[0], px[1], px[2], px[3]);
+        return 44;
+    }
+    return 0;
+}
