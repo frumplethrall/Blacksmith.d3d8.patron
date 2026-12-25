@@ -12,6 +12,7 @@
 #include "bs_forge_resource_contract.h"
 #include "bs_forge_sync_contract.h"
 #include "p_d3d8_device.hpp"
+#include "p_d3d8_palette.hpp"
 #include "p_d3d8_raii.hpp"
 #include "p_d3d8_wire.h"
 
@@ -76,11 +77,9 @@ public:
 private:
     struct BufEntry;
     struct TexEntry;
-    struct PalBank;
 
     BufEntry *find_buf(uint32_t dev_h, uint32_t h) noexcept;
     TexEntry *find_tex(uint32_t dev_h, uint32_t h) noexcept;
-    PalBank  *find_or_add_pal(uint32_t dev_h, bool create) noexcept;
     int       upload_tex_locked(TexEntry &tex, const p_d3d8_wire_tex_upload_req_t &req) noexcept;
     int       blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t src_bytes,
                               const p_d3d8_wire_tex_upload_req_t &req, uint32_t dst_pitch) noexcept;
@@ -92,7 +91,7 @@ private:
     uint32_t                         next_handle_;
     bs_mem::Vec<bs_mem::Unique<BufEntry>> bufs_;
     bs_mem::Vec<bs_mem::Unique<TexEntry>> texs_;
-    bs_mem::Vec<bs_mem::Unique<PalBank>>  pals_;
+    PaletteBank                           pals_;
 };
 
 } // namespace d3d8

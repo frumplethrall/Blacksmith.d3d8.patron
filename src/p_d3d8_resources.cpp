@@ -53,16 +53,6 @@ struct ResourceMgr::TexEntry {
     bs_mem::Vec<uint8_t> shadow; /* Slice-0 / mip-0 CPU backing for SYSTEMMEM/MANAGED */
 };
 
-struct ResourceMgr::PalBank {
-    uint32_t dev_h;
-    uint32_t current_idx;
-    struct Slot {
-        bool     valid;
-        uint32_t entries[256];
-    };
-    bs_mem::Vec<Slot> slots;
-};
-
 ForgeBufGuard::ForgeBufGuard(ForgeBufGuard &&o) noexcept
     : res_(o.res_), sync_(o.sync_), id_(o.id_) { o.id_ = bs_buf_id{}; }
 
@@ -273,20 +263,6 @@ int ResourceMgr::destroy_tex(uint32_t dev_h, uint32_t tex_h) noexcept {
     return P_D3D8_OK;
 }
 
-ResourceMgr::PalBank *ResourceMgr::find_or_add_pal(uint32_t dev_h, bool create) noexcept {
-    for (auto &p : pals_) {
-        if (p && p->dev_h == dev_h) return p.get();
-    }
-    if (!create) return nullptr;
-    auto bank = bs_mem::make_unique<PalBank>();
-    if (!bank) return nullptr;
-    bank->dev_h = dev_h;
-    bank->current_idx = 0u;
-    PalBank *ptr = bank.get();
-    pals_.push_back(static_cast<bs_mem::Unique<PalBank> &&>(bank));
-    return ptr;
-}
-
 int ResourceMgr::blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t src_bytes,
                                  const p_d3d8_wire_tex_upload_req_t &req,
                                  uint32_t dst_pitch) noexcept {
@@ -339,11 +315,7 @@ int ResourceMgr::upload_tex_locked(TexEntry &tex,
     if (!tex.gpu.valid()) return P_D3D8_OK;
     if ((fmt->flags & kFmtConv) != 0u) {
         bs_mem::Vec<uint8_t> tmp(static_cast<size_t>(dst_pitch) * req.height);
-        const uint32_t *pal = nullptr;
-        PalBank *pb = find_or_add_pal(req.dev_h, false);
-        if (pb && pb->current_idx < pb->slots.size() && pb->slots[pb->current_idx].valid) {
-            pal = pb->slots[pb->current_idx].entries;
-        }
+        const uint32_t *pal = pals_.active_entries(req.dev_h);
         ConvertRect cr{fmt, src, src_pitch, tmp.data(), dst_pitch, req.width, req.height, pal};
         if (!convert_surface_rows(cr)) return P_D3D8_ERR_UNSUPP;
         return blit_buf_to_tex(tex, tmp.data(), static_cast<uint32_t>(tmp.size()), req, dst_pitch);
@@ -442,6 +414,26 @@ int ResourceMgr::copy_rects(const p_d3d8_wire_tex_copy_req_t &req) noexcept {
             r.width, r.height, pitch, dst->shadow.data(), static_cast<uint32_t>(dst->shadow.size()));
     }
     return P_D3D8_OK;
+}
+
+int ResourceMgr::set_palette(const p_d3d8_wire_palette_t &req) noexcept {
+    if (!deps_.devs || !deps_.devs->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    LockGuard guard(&lock_);
+    return pals_.set(req.dev_h, req.palette_idx, req.entries);
+}
+
+int ResourceMgr::get_palette(uint32_t dev_h, uint32_t idx, p_d3d8_wire_palette_t &out) noexcept {
+    out.dev_h = dev_h;
+    out.palette_idx = idx;
+    LockGuard guard(&lock_);
+    return pals_.get(dev_h, idx, out.entries);
+}
+
+int ResourceMgr::bind_palette(uint32_t dev_h, uint32_t idx, uint32_t set_flag,
+                              uint32_t &out_cur) noexcept {
+    if (!deps_.devs || !deps_.devs->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    LockGuard guard(&lock_);
+    return pals_.bind(dev_h, idx, set_flag != 0u, out_cur);
 }
 
 } // namespace d3d8
