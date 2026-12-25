@@ -203,4 +203,82 @@ int DeviceMgr::destroy_device(uint32_t dev_h) noexcept {
     return P_D3D8_OK;
 }
 
+int DeviceMgr::reset_device(const p_d3d8_wire_dev_reset_req_t &req,
+                            p_d3d8_wire_dev_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    p_d3d8_wire_pp_t pp = req.pp;
+    int rc = resolve_pp(pp);
+    if (rc != P_D3D8_OK) return fail_rep(out, rc);
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(req.dev_h);
+    SwapChainSlot *sc = find_sc(req.dev_h, 0u);
+    if (!dev || !sc || dev->default_live != 0u) return fail_rep(out, P_D3D8_ERR_INVALID);
+    for (const auto &other : scs_) {
+        if (other.active && other.dev_h == req.dev_h && !other.is_implicit) {
+            return fail_rep(out, P_D3D8_ERR_INVALID);
+        }
+    }
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
+    p_d3d8_wire_pp_t saved_pp = sc->pp;
+    sc->pp = pp;
+    rc = alloc_sc_targets(*sc);
+    if (rc != P_D3D8_OK) {
+        sc->pp = saved_pp;
+        return fail_rep(out, rc);
+    }
+    out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::present(const p_d3d8_wire_present_req_t &req) noexcept {
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(req.dev_h);
+    SwapChainSlot *sc = find_sc(req.dev_h, req.sc_h);
+    if (!dev || !sc) return P_D3D8_ERR_INVALID;
+    ++dev->frame_n;
+    if (sc->bb_tex.valid() && deps_.disp_svc && deps_.disp_svc->vt &&
+        deps_.disp_svc->vt->present_copy) {
+        deps_.disp_svc->vt->present_copy(deps_.disp_svc->display, nullptr,
+                                         sc->bb_tex.id(), dev->frame_n);
+    }
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::create_swapchain(const p_d3d8_wire_dev_reset_req_t &req,
+                                p_d3d8_wire_dev_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    p_d3d8_wire_pp_t pp = req.pp;
+    int rc = resolve_pp(pp);
+    if (rc != P_D3D8_OK) return fail_rep(out, rc);
+    LockGuard guard(&lock_);
+    if (!find_dev(req.dev_h)) return fail_rep(out, P_D3D8_ERR_INVALID);
+    SwapChainSlot *sc = nullptr;
+    for (auto &s : scs_) {
+        if (!s.active && !sc) sc = &s;
+    }
+    if (!sc) return fail_rep(out, P_D3D8_ERR_NOMEM);
+    sc->pp = pp;
+    sc->is_implicit = false;
+    rc = alloc_sc_targets(*sc);
+    if (rc != P_D3D8_OK) return fail_rep(out, rc);
+    sc->active = true;
+    sc->handle = next_handle_++;
+    sc->dev_h = req.dev_h;
+    init_identity_gamma(sc->gamma);
+    out = {P_D3D8_OK, req.dev_h, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
+    return P_D3D8_OK;
+}
+
+int DeviceMgr::destroy_swapchain(uint32_t dev_h, uint32_t sc_h) noexcept {
+    LockGuard guard(&lock_);
+    SwapChainSlot *sc = find_sc(dev_h, sc_h);
+    if (!sc || sc->is_implicit) return P_D3D8_ERR_INVALID;
+    sc->bb_tex.reset();
+    sc->ds_tex.reset();
+    sc->active = false;
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
