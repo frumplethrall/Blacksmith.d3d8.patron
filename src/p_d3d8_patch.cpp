@@ -83,4 +83,73 @@ int DrawEngine::process_vertices(const p_d3d8_wire_proc_vtx_req_t &req) noexcept
                                     dbuf.data(), req.vtx_count * d_str);
 }
 
+namespace {
+
+float bernstein(uint32_t deg, uint32_t i, float t) noexcept {
+    float u = 1.0f - t;
+    if (deg <= 1u) return i == 0u ? u : t;
+    if (deg == 2u) return i == 0u ? (u * u) : (i == 1u ? 2.0f * u * t : t * t);
+    if (i == 0u) return u * u * u;
+    if (i == 1u) return 3.0f * u * u * t;
+    if (i == 2u) return 3.0f * u * t * t;
+    return t * t * t;
+}
+
+uint32_t clamp_seg(float v) noexcept {
+    int n = static_cast<int>(v + 0.5f);
+    if (n < 1) return 1u;
+    return n > 16 ? 16u : static_cast<uint32_t>(n);
+}
+
+void eval_rect_grid(const uint8_t *cp, uint32_t v_str, const PatchEntry &pe,
+                    uint32_t su, uint32_t sv, bs_mem::Vec<uint8_t> &out_v) noexcept {
+    uint32_t deg_u = pe.width > 1u ? (pe.width - 1u) : 1u;
+    uint32_t deg_v = pe.height > 1u ? (pe.height - 1u) : 1u;
+    if (deg_u > 3u) deg_u = 3u;
+    if (deg_v > 3u) deg_v = 3u;
+    uint32_t nf = v_str / 4u;
+    out_v.resize(static_cast<size_t>(su + 1u) * (sv + 1u) * v_str);
+    for (uint32_t iy = 0u; iy <= sv; ++iy) {
+        float fv = static_cast<float>(iy) / static_cast<float>(sv);
+        for (uint32_t ix = 0u; ix <= su; ++ix) {
+            float fu = static_cast<float>(ix) / static_cast<float>(su);
+            uint8_t *dst = out_v.data() + static_cast<size_t>(iy * (su + 1u) + ix) * v_str;
+            bs_mem_copy(nullptr, dst, v_str, cp, v_str);
+            float p[3] = {0.0f, 0.0f, 0.0f};
+            for (uint32_t cj = 0u; cj <= deg_v; ++cj) {
+                float bv = bernstein(deg_v, cj, fv);
+                for (uint32_t ci = 0u; ci <= deg_u; ++ci) {
+                    float w = bernstein(deg_u, ci, fu) * bv;
+                    const uint8_t *c = cp + static_cast<size_t>(cj * pe.stride + ci) * v_str;
+                    float cf[3]{};
+                    bs_mem_copy(nullptr, cf, 12u, c, 12u);
+                    for (uint32_t k = 0u; k < 3u && k < nf; ++k) p[k] += w * cf[k];
+                }
+            }
+            if (nf >= 3u) bs_mem_copy(nullptr, dst, 12u, p, 12u);
+        }
+    }
+}
+
+void build_rect_indices(uint32_t su, uint32_t sv, bs_mem::Vec<uint16_t> &idx) noexcept {
+    idx.resize(static_cast<size_t>(su) * sv * 6u);
+    uint32_t k = 0u;
+    for (uint32_t y = 0u; y < sv; ++y) {
+        for (uint32_t x = 0u; x < su; ++x) {
+            uint16_t i0 = static_cast<uint16_t>(y * (su + 1u) + x);
+            uint16_t i1 = static_cast<uint16_t>(i0 + 1u);
+            uint16_t i2 = static_cast<uint16_t>(i0 + su + 1u);
+            uint16_t i3 = static_cast<uint16_t>(i2 + 1u);
+            idx[k++] = i0;
+            idx[k++] = i1;
+            idx[k++] = i2;
+            idx[k++] = i1;
+            idx[k++] = i3;
+            idx[k++] = i2;
+        }
+    }
+}
+
+} // namespace
+
 } // namespace d3d8
