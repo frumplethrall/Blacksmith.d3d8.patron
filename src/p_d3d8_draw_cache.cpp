@@ -69,7 +69,7 @@ bool DrawImpl::ensure_gpu_init(const DrawDeps &d) noexcept {
     cfg.static_reserve_bytes = 256u;
     cfg.static_total_bytes = 64u * 1024u;
     cfg.ring_bytes_per_frame = kTongsFrameBytes;
-    cfg.ring_frame_count = 3u;
+    cfg.ring_frame_count = 4u;
     tongs = bs_forge_binding_create_tongs_v1(&d.forge_svc, &cfg);
     if (!tongs || bind_vt.init_gpu(tongs) != 0) return false;
     tongs_stream = bind_vt.stream_create(tongs);

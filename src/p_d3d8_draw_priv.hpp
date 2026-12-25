@@ -14,7 +14,7 @@
 #include "p_d3d8_state.hpp"
 namespace d3d8 {
 inline constexpr uint32_t kArgBufBytes    = 384u;
-inline constexpr uint32_t kTongsFrameBytes = 4u * 1024u * 1024u;
+inline constexpr uint32_t kTongsFrameBytes = 16u * 1024u * 1024u;
 struct PassTargets {
     bs_tex_id color_tex{};
     bs_tex_id depth_tex{};

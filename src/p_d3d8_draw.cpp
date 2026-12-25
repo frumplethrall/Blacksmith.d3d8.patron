@@ -57,8 +57,10 @@ bool ensure_pass_open(const DrawDeps &d, DrawImpl &im,
     if (BS_TEX_ID_IS_VALID(t.depth_tex)) {
         ids.depth_id = t.depth_tex;
         ids.depth_requested = 1u;
-        pd.depth_load_action = (ctx.pend_clr_d || ctx.pend_clr_s)
-            ? BS_CORE_LOAD_CLEAR : BS_CORE_LOAD_LOAD;
+        uint32_t d_la = ctx.pend_clr_d ? BS_CORE_LOAD_CLEAR : BS_CORE_LOAD_LOAD;
+        uint32_t s_la = ctx.pend_clr_s ? BS_CORE_LOAD_CLEAR : BS_CORE_LOAD_LOAD;
+        pd.depth_load_action = d_la | BS_CORE_DS_LOAD_STENCIL_VALID |
+                               (s_la << 4u) | ((ctx.clr_stencil & 0xFFu) << 16u);
         pd.depth_store_action = BS_CORE_STORE_STORE;
         pd.clear_depth = ctx.clr_z;
     }
@@ -84,10 +86,25 @@ bool bind_argbuf_45(const DrawDeps &d, DrawImpl &im,
                     DevDrawCtx &ctx, const ArgBindIn &in) noexcept {
     bs_buf_id vsu_b{}, vsc_b{}, fsu_b{}, fsc_b{}, pal_b{};
     uint32_t vsu_o = 0u, vsc_o = 0u, fsu_o = 0u, fsc_o = 0u, pal_o = 0u;
-    if (!im.tongs_upload(d, &in.ds.vs_u, sizeof(in.ds.vs_u), vsu_b, vsu_o)) return false;
-    if (!im.tongs_upload(d, in.sh.vs_c, sizeof(in.sh.vs_c), vsc_b, vsc_o)) return false;
+    bool need_lights = !in.sh.is_custom_vs && in.ds.ffp_key.lighting != 0u &&
+                       in.ds.ffp_key.light_mask != 0u;
+    uint32_t vsu_bytes = need_lights
+        ? static_cast<uint32_t>(sizeof(in.ds.vs_u))
+        : static_cast<uint32_t>(offsetof(FfpVsUniforms, lights));
+    if (!im.tongs_upload(d, &in.ds.vs_u, vsu_bytes, vsu_b, vsu_o)) return false;
+    if (in.sh.is_custom_vs) {
+        if (!im.tongs_upload(d, in.sh.vs_c, sizeof(in.sh.vs_c), vsc_b, vsc_o)) return false;
+    } else {
+        vsc_b = vsu_b;
+        vsc_o = vsu_o;
+    }
     if (!im.tongs_upload(d, &in.ds.fs_u, sizeof(in.ds.fs_u), fsu_b, fsu_o)) return false;
-    if (!im.tongs_upload(d, in.sh.ps_c, sizeof(in.sh.ps_c), fsc_b, fsc_o)) return false;
+    if (in.sh.is_custom_ps) {
+        if (!im.tongs_upload(d, in.sh.ps_c, sizeof(in.sh.ps_c), fsc_b, fsc_o)) return false;
+    } else {
+        fsc_b = fsu_b;
+        fsc_o = fsu_o;
+    }
     if (in.ds.palette_count > 0u && d.state) {
         bs_mem::Vec<float> pal;
         pal.resize(static_cast<size_t>(in.ds.palette_count) * 16u);
