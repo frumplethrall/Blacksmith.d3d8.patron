@@ -123,6 +123,46 @@ public:
     HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT idx, PALETTEENTRY *ent) override;
     HRESULT STDMETHODCALLTYPE SetCurrentTexturePalette(UINT idx) override;
     HRESULT STDMETHODCALLTYPE GetCurrentTexturePalette(UINT *idx) override;
+    HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE pt, UINT start, UINT cnt) override;
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE pt, UINT min_v, UINT num_v,
+                                                   UINT start_i, UINT prim_cnt) override;
+    HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE pt, UINT cnt, const void *data,
+                                              UINT stride) override;
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE pt, UINT min_v, UINT num_v,
+                                                     UINT prim_cnt, const void *idx_data,
+                                                     D3DFORMAT idx_fmt, const void *vtx_data,
+                                                     UINT stride) override;
+    HRESULT STDMETHODCALLTYPE ProcessVertices(UINT src, UINT dst, UINT cnt,
+                                              IDirect3DVertexBuffer8 *vb, DWORD flags) override;
+    HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD *decl, const DWORD *fn, DWORD *out,
+                                                 DWORD usage) override;
+    HRESULT STDMETHODCALLTYPE SetVertexShader(DWORD h) override;
+    HRESULT STDMETHODCALLTYPE GetVertexShader(DWORD *h) override;
+    HRESULT STDMETHODCALLTYPE DeleteVertexShader(DWORD h) override;
+    HRESULT STDMETHODCALLTYPE SetVertexShaderConstant(DWORD reg, const void *data,
+                                                      DWORD cnt) override;
+    HRESULT STDMETHODCALLTYPE GetVertexShaderConstant(DWORD reg, void *data, DWORD cnt) override;
+    HRESULT STDMETHODCALLTYPE GetVertexShaderDeclaration(DWORD h, void *data, DWORD *sz) override;
+    HRESULT STDMETHODCALLTYPE GetVertexShaderFunction(DWORD h, void *data, DWORD *sz) override;
+    HRESULT STDMETHODCALLTYPE SetStreamSource(UINT n, IDirect3DVertexBuffer8 *vb,
+                                              UINT stride) override;
+    HRESULT STDMETHODCALLTYPE GetStreamSource(UINT n, IDirect3DVertexBuffer8 **vb,
+                                              UINT *stride) override;
+    HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer8 *ib, UINT base) override;
+    HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer8 **ib, UINT *base) override;
+    HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD *fn, DWORD *out) override;
+    HRESULT STDMETHODCALLTYPE SetPixelShader(DWORD h) override;
+    HRESULT STDMETHODCALLTYPE GetPixelShader(DWORD *h) override;
+    HRESULT STDMETHODCALLTYPE DeletePixelShader(DWORD h) override;
+    HRESULT STDMETHODCALLTYPE SetPixelShaderConstant(DWORD reg, const void *data,
+                                                     DWORD cnt) override;
+    HRESULT STDMETHODCALLTYPE GetPixelShaderConstant(DWORD reg, void *data, DWORD cnt) override;
+    HRESULT STDMETHODCALLTYPE GetPixelShaderFunction(DWORD h, void *data, DWORD *sz) override;
+    HRESULT STDMETHODCALLTYPE DrawRectPatch(UINT h, const float *segs,
+                                            const D3DRECTPATCH_INFO *info) override;
+    HRESULT STDMETHODCALLTYPE DrawTriPatch(UINT h, const float *segs,
+                                           const D3DTRIPATCH_INFO *info) override;
+    HRESULT STDMETHODCALLTYPE DeletePatch(UINT h) override;
 
 private:
     IDirect3D8           *d3d_;
