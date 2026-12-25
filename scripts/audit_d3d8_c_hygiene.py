@@ -20,6 +20,15 @@ RAW_METAL_RE = re.compile(
 RING_HACK_RE = re.compile(
     r"\b(?:D3D8_RING_[A-Z0-9_]*|ring_buf|ring_cap|ring_off|dummy_buf)\b|\bring_alloc\s*\("
 )
+STL_HEAP_HDR_RE = re.compile(
+    r"#include\s*<(?:vector|string|string_view|unordered_map|unordered_set|map|set|"
+    r"list|deque|memory|iostream|sstream|fstream|mutex|thread|future|functional|"
+    r"regex|exception|stdexcept)>"
+)
+CPP_RUNTIME_BAD_RE = re.compile(r"\b(?:throw|try|catch|dynamic_cast|typeid)\b")
+CPP_NEW_RE = re.compile(r"\bnew\b")
+CPP_DEL_RE = re.compile(r"\bdelete\b")
+RING_DIRS = ("src/", "kit_d3d8/", "wine/")
 STATIC_INLINE_RE = re.compile(r"^\s*static\s+inline\b", re.MULTILINE)
 GOD_REACH_RE = re.compile(r"->\s*ctx\s*->")
 PRIV_LEAK_RE = re.compile(r"\b[A-Za-z0-9_]*_priv_[A-Za-z0-9_]*\b|_priv\.h\b")
@@ -60,6 +69,34 @@ def _check_header_rules(clean: str, rel: str) -> list[str]:
     return out
 
 
+def _check_cpp_heap_ops(clean: str) -> list[str]:
+    out: list[str] = []
+    for m in CPP_NEW_RE.finditer(clean):
+        pre = clean[:m.start()].rstrip()
+        post = clean[m.end():].lstrip()
+        if pre.endswith("::") and post.startswith("("):
+            continue
+        out.append("raw C++ new forbidden (use bs_mem::create/make_unique or placement ::new)")
+        break
+    for m in CPP_DEL_RE.finditer(clean):
+        pre = clean[:m.start()].rstrip()
+        if pre.endswith(("=", ".", ">")):
+            continue
+        out.append("raw C++ delete forbidden (use bs_mem::destroy/Unique)")
+        break
+    return out
+
+
+def _check_hpp_god_structs(clean: str, rel: str) -> list[str]:
+    if not rel.endswith("_internal.hpp"):
+        return []
+    out: list[str] = []
+    for m in STRUCT_BODY_RE.finditer(clean):
+        if m.group(1).endswith(("_ctx", "_dev")):
+            out.append(f"exposed god struct {m.group(1)} in header")
+    return out
+
+
 def check_c_hygiene(raw: str, clean: str, rel: str) -> list[str]:
     out: list[str] = []
     raw_lines = raw.splitlines()
@@ -67,15 +104,23 @@ def check_c_hygiene(raw: str, clean: str, rel: str) -> list[str]:
         out.append(f"file>{MAX_FILE_LINES}L: {len(raw_lines)} lines")
     if rel.endswith(".h"):
         out.extend(_check_header_rules(clean, rel))
+    elif rel.endswith(".hpp"):
+        out.extend(_check_hpp_god_structs(clean, rel))
     if GOD_REACH_RE.search(clean):
         out.append("god-struct reach-through (->ctx->)")
     if PRIV_LEAK_RE.search(clean):
         out.append("encapsulation backdoor (*_priv_* / *_priv.h)")
-    if not rel.startswith("tests/") and RAW_LIBC_RE.search(clean):
-        out.append("raw libc/OS/mem call outside tests (use Bellows or Forge)")
+    if not rel.startswith("tests/"):
+        if RAW_LIBC_RE.search(clean):
+            out.append("raw libc/OS/mem call outside tests (use Bellows or Forge)")
+        if STL_HEAP_HDR_RE.search(raw):
+            out.append("STL heap/OS header forbidden (use bs_bellows_mem_cpp.hpp)")
+        if CPP_RUNTIME_BAD_RE.search(clean):
+            out.append("C++ exceptions/RTTI forbidden (build with -fno-exceptions -fno-rtti)")
+        out.extend(_check_cpp_heap_ops(clean))
     if RAW_METAL_RE.search(raw):
         out.append("raw Metal header or runtime MSL forbidden (use Smelter AIR)")
-    if rel.startswith("src/") and RING_HACK_RE.search(clean):
+    if rel.startswith(RING_DIRS) and RING_HACK_RE.search(clean):
         out.append("hand-rolled ring/dummy buffer forbidden (use Tongs)")
     cram = sum(1 for ln in clean.splitlines() if _is_multi_stmt_line(ln))
     wide = [len(ln) for ln in raw_lines if len(ln) > MAX_LINE_CHARS]
