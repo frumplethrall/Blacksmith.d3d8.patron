@@ -75,6 +75,51 @@ uint32_t count_shader_dwords(const DWORD *func) noexcept {
     return 0u;
 }
 
+HRESULT copy_blob_out(const DWORD *src, uint32_t bytes, void *data, DWORD *sz) noexcept {
+    if (!sz) return D3DERR_INVALIDCALL;
+    if (!data) {
+        *sz = bytes;
+        return D3D_OK;
+    }
+    if (*sz < bytes) {
+        *sz = bytes;
+        return D3DERR_MOREDATA;
+    }
+    auto *dst = static_cast<DWORD *>(data);
+    uint32_t n = bytes / 4u;
+    for (uint32_t i = 0u; i < n; ++i) dst[i] = src[i];
+    *sz = bytes;
+    return D3D_OK;
+}
+
+HRESULT set_const_rpc(uint32_t dev_h, uint32_t op, uint32_t max_r,
+                      DWORD reg, const void *data, DWORD cnt) noexcept {
+    if (!data || cnt == 0u || reg >= max_r || cnt > max_r - reg) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_shader_const_t req;
+    req.dev_h = dev_h;
+    req.start_reg = reg;
+    req.vec4_count = cnt;
+    req.reserved = 0u;
+    const auto *src = static_cast<const float *>(data);
+    uint32_t nf = cnt * 4u;
+    for (uint32_t i = 0u; i < nf; ++i) req.data[i] = src[i];
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(op, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT get_const_rpc(uint32_t dev_h, uint32_t op, uint32_t max_r,
+                      DWORD reg, void *data, DWORD cnt) noexcept {
+    if (!data || cnt == 0u || reg >= max_r || cnt > max_r - reg) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_const_get_req_t req{dev_h, reg, cnt, 0u};
+    p_d3d8_wire_shader_const_t rep;
+    if (!rpc_call(op, req, rep)) return D3DERR_INVALIDCALL;
+    auto *dst = static_cast<float *>(data);
+    uint32_t nf = cnt * 4u;
+    for (uint32_t i = 0u; i < nf; ++i) dst[i] = rep.data[i];
+    return D3D_OK;
+}
+
 } // namespace
 
 void DeviceObject::free_shader_cache() noexcept {
@@ -85,6 +130,36 @@ void DeviceObject::free_shader_cache() noexcept {
         if (n->func_copy) HeapFree(GetProcessHeap(), 0u, n->func_copy);
         HeapFree(GetProcessHeap(), 0u, n);
     }
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::CreateVertexShader(const DWORD *decl, const DWORD *func,
+                                                           DWORD *out_h, DWORD usage) {
+    if (!decl || !out_h) return D3DERR_INVALIDCALL;
+    uint32_t decl_dw = count_vdecl_dwords(decl);
+    uint32_t func_dw = func ? count_shader_dwords(func) : 0u;
+    if (decl_dw == 0u || (func && func_dw == 0u)) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_vs_create_req_t req{
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(decl)),
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(func)),
+        dev_h_, decl_dw, func_dw, usage,
+    };
+    p_d3d8_wire_res_rep_t rep{};
+    uint32_t pmask = BS_WPB_PTR_MASK_IN(0u) | (func ? BS_WPB_PTR_MASK_IN(1u) : 0u);
+    if (!rpc_call_ptr(P_D3D8_OP_VS_CREATE, req, rep, pmask)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK || rep.handle == 0u) return to_hresult(rep.status);
+    auto *n = static_cast<ShaderNode *>(HeapAlloc(GetProcessHeap(), 0u, sizeof(ShaderNode)));
+    if (n) {
+        n->next = sh_head_;
+        n->handle = rep.handle;
+        n->decl_bytes = decl_dw * 4u;
+        n->func_bytes = func_dw * 4u;
+        n->decl_copy = dup_dwords(decl, decl_dw);
+        n->func_copy = dup_dwords(func, func_dw);
+        n->is_ps = false;
+        sh_head_ = n;
+    }
+    *out_h = rep.handle;
+    return D3D_OK;
 }
 
 } // namespace d3d8::pe
