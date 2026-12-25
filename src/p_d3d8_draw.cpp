@@ -431,51 +431,6 @@ void DrawImpl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
     }
 }
 
-int DrawEngine::readback_rt(const p_d3d8_wire_readback_req_t &req) noexcept {
-    if (req.dst_ptr == 0ull || req.byte_size == 0u) return P_D3D8_ERR_INVALID;
-    LockGuard g(&lock_);
-    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
-    if (!ctx || !deps_.frame_svc || !deps_.frame_svc->vt || !deps_.frame_svc->vt->readback_texture)
-        return P_D3D8_ERR_INVALID;
-    impl_->flush_dev_locked(deps_, *ctx);
-    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
-        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
-    }
-    bs_tex_id src_tex{};
-    uint32_t tw = 0u, th = 0u;
-    if (req.flags >= 1000u) {
-        TexInfo ti{};
-        if (!deps_.res || !deps_.res->get_tex_info(req.dev_h, req.flags, ti) || !BS_TEX_ID_IS_VALID(ti.id)) {
-            return P_D3D8_ERR_INVALID;
-        }
-        src_tex = ti.id;
-        tw = ti.width;
-        th = ti.height;
-    } else if (req.flags > 0u) {
-        bs_tex_id ds{};
-        p_d3d8_wire_pp_t pp{};
-        if (!deps_.devs || !deps_.devs->get_implicit_targets(req.dev_h, src_tex, ds, pp) ||
-            !BS_TEX_ID_IS_VALID(src_tex)) {
-            return P_D3D8_ERR_INVALID;
-        }
-        tw = pp.bb_width;
-        th = pp.bb_height;
-    } else {
-        PassTargets t{};
-        if (!impl_->resolve_targets(deps_, req.dev_h, t)) return P_D3D8_ERR_INVALID;
-        src_tex = t.color_tex;
-        tw = t.width;
-        th = t.height;
-    }
-    uint32_t w = (req.width > 0u && req.width <= tw) ? req.width : tw;
-    uint32_t h = (req.height > 0u && req.height <= th) ? req.height : th;
-    uint32_t pitch = req.row_pitch > 0u ? req.row_pitch : (w * 4u);
-    void *dst = reinterpret_cast<void *>(static_cast<uintptr_t>(req.dst_ptr));
-    int rc = deps_.frame_svc->vt->readback_texture(deps_.frame_svc->cmd, src_tex,
-                                                   0u, 0u, 0u, w, h, pitch, dst, req.byte_size);
-    return (rc == 0) ? P_D3D8_OK : P_D3D8_ERR_INVALID;
-}
-
 void DrawEngine::flush_device(uint32_t dev_h) noexcept {
     LockGuard g(&lock_);
     if (!impl_) return;
