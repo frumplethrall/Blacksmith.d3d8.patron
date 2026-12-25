@@ -54,7 +54,8 @@ HRESULT STDMETHODCALLTYPE SwapChainObject::GetBackBuffer(UINT idx, D3DBACKBUFFER
     desc.MultiSampleType = pp_.MultiSampleType;
     desc.Width = pp_.BackBufferWidth;
     desc.Height = pp_.BackBufferHeight;
-    SurfaceInit init{dev_, static_cast<IDirect3DSwapChain8 *>(this), bb_h_, desc};
+    bool lk = (pp_.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0u;
+    SurfaceInit init{dev_, static_cast<IDirect3DSwapChain8 *>(this), bb_h_, desc, dev_h_, 0u, 0u, false, lk};
     SurfaceObject *surf = create_com<SurfaceObject>(init);
     if (!surf) return E_OUTOFMEMORY;
     *out_surf = surf;
