@@ -126,6 +126,86 @@ class TestAuditD3D8(unittest.TestCase):
             ):
                 self.assertIn(needle, bad_proc.stdout)
 
+    def test_cpp20_class_methods_and_control_flow_precision(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir(parents=True)
+            (root / "src" / "clean.cpp").write_text(
+                "#include <array>\n"
+                "#include <new>\n"
+                "namespace d3d8 {\n"
+                "class Good {\n"
+                "public:\n"
+                "    Good(int a) : a_(a) {}\n"
+                "    Good(const Good &) = delete;\n"
+                "    int dispatch(int a, int b) const noexcept {\n"
+                "        switch (a) {\n"
+                "        case 0:\n"
+                "            switch (b) {\n"
+                "            case 1:\n"
+                "                return 1;\n"
+                "            case 2:\n"
+                "                return 2;\n"
+                "            default:\n"
+                "                break;\n"
+                "            }\n"
+                "            break;\n"
+                "        case 1:\n"
+                "            return 3;\n"
+                "        case 2:\n"
+                "            return 4;\n"
+                "        default:\n"
+                "            break;\n"
+                "        }\n"
+                "        if (a == 0) return 0;\n"
+                "        else if (a == 1) return 1;\n"
+                "        else if (a == 2) return 2;\n"
+                "        if (b == 0) return 3;\n"
+                "        else if (b == 1) return 4;\n"
+                "        else if (b == 2) return 5;\n"
+                "        return a_;\n"
+                "    }\n"
+                "private:\n"
+                "    int a_;\n"
+                "};\n"
+                "Good *place(void *raw) { return ::new (raw) Good(1); }\n"
+                "} // namespace d3d8\n",
+                encoding="utf-8",
+            )
+            ok_proc = _run_audit(root)
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout)
+
+            long_body = "\n".join(f"        x += {i};" for i in range(82))
+            (root / "src" / "p_d3d8_internal.hpp").write_text(
+                "struct p_d3d8_ctx { int x; };\n", encoding="utf-8"
+            )
+            (root / "src" / "bad.cpp").write_text(
+                "#include <vector>\n"
+                "class Bad {\n"
+                "public:\n"
+                "    int huge(int a, int b, int c, int d, int e, int f, int g) {\n"
+                f"        int x = a + b + c + d + e + f + g;\n{long_body}\n"
+                "        int *p = new int(x);\n"
+                "        delete p;\n"
+                "        if (x < 0) throw 1;\n"
+                "        return x;\n"
+                "    }\n"
+                "};\n",
+                encoding="utf-8",
+            )
+            bad_proc = _run_audit(root)
+            self.assertNotEqual(bad_proc.returncode, 0)
+            for needle in (
+                "exposed god struct p_d3d8_ctx",
+                "fn>80L: huge()",
+                "params>6: huge()",
+                "STL heap/OS header",
+                "raw C++ new",
+                "raw C++ delete",
+                "C++ exceptions/RTTI",
+            ):
+                self.assertIn(needle, bad_proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
