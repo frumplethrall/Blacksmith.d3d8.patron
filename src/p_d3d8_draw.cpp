@@ -226,6 +226,79 @@ int DrawEngine::clear(const p_d3d8_wire_clear_req_t &req) noexcept {
     return P_D3D8_OK;
 }
 
+namespace {
+
+bool emit_draw_nonidx(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx,
+                      uint32_t prim_type, uint32_t start_v, uint32_t prim_cnt) noexcept {
+    const PrimInfo &pi = kPrimTbl[prim_type];
+    if (pi.is_fan) {
+        bs_mem::Vec<uint32_t> idx;
+        idx.resize(static_cast<size_t>(prim_cnt) * 3u);
+        if (idx.size() < static_cast<size_t>(prim_cnt) * 3u) return false;
+        for (uint32_t i = 0u; i < prim_cnt; ++i) {
+            idx[i * 3u + 0u] = start_v;
+            idx[i * 3u + 1u] = start_v + i + 1u;
+            idx[i * 3u + 2u] = start_v + i + 2u;
+        }
+        bs_buf_id ib{};
+        uint32_t ib_off = 0u;
+        if (!im.tongs_upload(d, idx.data(), prim_cnt * 12u, ib, ib_off)) return false;
+        bs_core_draw_indexed_t di{};
+        di.prim_type = BS_CORE_PRIM_TRIANGLE;
+        di.index_count = prim_cnt * 3u;
+        di.index_type = BS_CORE_INDEX_U32;
+        di.ib_byte_offset = ib_off;
+        di.instance_count = 1u;
+        d.frame_svc->vt->enc_draw_indexed(ctx.enc, ib, &di);
+        ctx.has_work = true;
+        return true;
+    }
+    bs_core_draw_t dr{};
+    dr.prim_type = pi.core_prim;
+    dr.vertex_start = start_v;
+    dr.vertex_count = prim_cnt * pi.mul + pi.add;
+    dr.instance_count = 1u;
+    d.frame_svc->vt->enc_draw(ctx.enc, &dr);
+    ctx.has_work = true;
+    return true;
+}
+
+struct FanIdxIn {
+    const void *src;
+    bool        is_u32;
+    uint32_t    prim_cnt;
+};
+
+bool expand_fan_idx(const DrawDeps &d, DrawEngine::Impl &im, const FanIdxIn &in,
+                    bs_buf_id &out_ib, uint32_t &out_off) noexcept {
+    bs_mem::Vec<uint32_t> tri;
+    tri.resize(static_cast<size_t>(in.prim_cnt) * 3u);
+    if (tri.size() < static_cast<size_t>(in.prim_cnt) * 3u) return false;
+    const auto *u16 = static_cast<const uint16_t *>(in.src);
+    const auto *u32 = static_cast<const uint32_t *>(in.src);
+    uint32_t v0 = in.is_u32 ? u32[0] : u16[0];
+    for (uint32_t i = 0u; i < in.prim_cnt; ++i) {
+        tri[i * 3u + 0u] = v0;
+        tri[i * 3u + 1u] = in.is_u32 ? u32[i + 1u] : u16[i + 1u];
+        tri[i * 3u + 2u] = in.is_u32 ? u32[i + 2u] : u16[i + 2u];
+    }
+    return im.tongs_upload(d, tri.data(), in.prim_cnt * 12u, out_ib, out_off);
+}
+
+} // namespace
+
+int DrawEngine::draw_prim(const p_d3d8_wire_draw_req_t &req) noexcept {
+    if (req.prim_count == 0u || req.prim_type < 1u || req.prim_type > 6u) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    ResolvedDrawState ds{};
+    DrawOverride ov{};
+    if (!prepare_draw(deps_, *impl_, *ctx, req.prim_type, ov, ds)) return P_D3D8_ERR_INVALID;
+    return emit_draw_nonidx(deps_, *impl_, *ctx, req.prim_type, req.start_or_min, req.prim_count)
+        ? P_D3D8_OK : P_D3D8_ERR_NOMEM;
+}
+
 void DrawEngine::Impl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
     if (!ctx.pass_open && (ctx.pend_clr_c || ctx.pend_clr_d || ctx.pend_clr_s)) {
         PassTargets t{};
