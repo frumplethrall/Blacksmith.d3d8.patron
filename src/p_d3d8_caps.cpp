@@ -180,4 +180,59 @@ int CapsOracle::current_mode(uint32_t adapter, p_d3d8_wire_mode_rep_t &out) cons
     return P_D3D8_OK;
 }
 
+int CapsOracle::check_device_type(const p_d3d8_wire_check_req_t &req) const noexcept {
+    if (req.adapter != 0u || !valid_dev_type(req.dev_type)) return P_D3D8_ERR_INVALID;
+    const FormatDesc *disp = find_format(req.fmt_a);
+    const FormatDesc *bb = find_format(req.fmt_b);
+    if (!disp || (disp->flags & kFmtDisplay) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (!bb || (bb->flags & kFmtRt) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (req.windowed == 0u && req.fmt_a != req.fmt_b) {
+        const bool ok_a8 = (req.fmt_a == P_D3D8_FMT_X8R8G8B8 && req.fmt_b == P_D3D8_FMT_A8R8G8B8);
+        const bool ok_a1 = (req.fmt_a == P_D3D8_FMT_X1R5G5B5 && req.fmt_b == P_D3D8_FMT_A1R5G5B5);
+        if (!ok_a8 && !ok_a1) return P_D3D8_ERR_NOTAVAIL;
+    }
+    return P_D3D8_OK;
+}
+
+int CapsOracle::check_device_format(const p_d3d8_wire_check_req_t &req) const noexcept {
+    if (req.adapter != 0u || !valid_dev_type(req.dev_type)) return P_D3D8_ERR_INVALID;
+    const FormatDesc *disp = find_format(req.fmt_a);
+    if (!disp || (disp->flags & kFmtDisplay) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (req.rtype == P_D3D8_RTYPE_VBUFFER || req.rtype == P_D3D8_RTYPE_IBUFFER) {
+        const bool is_buf_fmt = (req.fmt_b == P_D3D8_FMT_VERTEXDATA ||
+                                 req.fmt_b == P_D3D8_FMT_INDEX16 ||
+                                 req.fmt_b == P_D3D8_FMT_INDEX32);
+        return is_buf_fmt ? P_D3D8_OK : P_D3D8_ERR_NOTAVAIL;
+    }
+    const FormatDesc *chk = find_format(req.fmt_b);
+    if (!chk) return P_D3D8_ERR_NOTAVAIL;
+    if ((req.usage & P_D3D8_USAGE_DEPTHSTENCIL) != 0u) {
+        if ((req.usage & P_D3D8_USAGE_RENDERTARGET) != 0u) return P_D3D8_ERR_NOTAVAIL;
+        return ((chk->flags & kFmtDepth) != 0u) ? P_D3D8_OK : P_D3D8_ERR_NOTAVAIL;
+    }
+    if ((req.usage & P_D3D8_USAGE_RENDERTARGET) != 0u) {
+        return ((chk->flags & kFmtRt) != 0u) ? P_D3D8_OK : P_D3D8_ERR_NOTAVAIL;
+    }
+    return ((chk->flags & (kFmtTex | kFmtDepth)) != 0u) ? P_D3D8_OK : P_D3D8_ERR_NOTAVAIL;
+}
+
+int CapsOracle::check_depth_stencil_match(const p_d3d8_wire_check_req_t &req) const noexcept {
+    if (req.adapter != 0u || !valid_dev_type(req.dev_type)) return P_D3D8_ERR_INVALID;
+    const FormatDesc *disp = find_format(req.fmt_a);
+    const FormatDesc *rt = find_format(req.fmt_b);
+    const FormatDesc *ds = find_format(req.usage); /* usage carries ds_fmt */
+    if (!disp || (disp->flags & kFmtDisplay) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (!rt || (rt->flags & kFmtRt) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (!ds || (ds->flags & kFmtDepth) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    return P_D3D8_OK;
+}
+
+int CapsOracle::check_multisample(const p_d3d8_wire_check_req_t &req) const noexcept {
+    if (req.adapter != 0u || !valid_dev_type(req.dev_type)) return P_D3D8_ERR_INVALID;
+    const FormatDesc *surf = find_format(req.fmt_a);
+    if (!surf || (surf->flags & (kFmtRt | kFmtDepth)) == 0u) return P_D3D8_ERR_NOTAVAIL;
+    if (req.msaa == 0u || req.msaa == 2u || req.msaa == 4u) return P_D3D8_OK;
+    return P_D3D8_ERR_NOTAVAIL;
+}
+
 } // namespace d3d8
