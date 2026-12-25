@@ -232,3 +232,91 @@ static int check_3d_lit_tex_fan(const bs_guest_rpc_service_v1_t *rpc, uint32_t d
     }
     return 0;
 }
+
+static int check_proc_and_patch(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    p_d3d8_wire_res_rep_t sr, dr;
+    p_d3d8_wire_status_rep_t st;
+    p_d3d8_wire_buf_create_req_t sq = {dev_h, 48u, 0u, 0x0002u, 0u, P_D3D8_POOL_MANAGED, 0u, 0u};
+    p_d3d8_wire_buf_create_req_t dq = {dev_h, 64u, 0u, 0x0004u, 0u, P_D3D8_POOL_MANAGED, 0u, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &sq, sizeof(sq), &sr, sizeof(sr)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &dq, sizeof(dq), &dr, sizeof(dr)) != 0) return 50;
+    float pts[12] = {-0.5f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    p_d3d8_wire_buf_upload_req_t su = {(uint64_t)(uintptr_t)pts, dev_h, sr.handle, 0u, 48u, 0u, 0u};
+    p_d3d8_wire_stream_req_t sb = {dev_h, 0u, sr.handle, 12u}, sb_rep;
+    p_d3d8_wire_handle_req_t fvf = {dev_h, 0x0002u}, dh = {dev_h, 0u};
+    p_d3d8_wire_proc_vtx_req_t pv = {dev_h, 0u, 0u, 4u, dr.handle, 0u, 0u, 0u};
+    float segs[4] = {2.0f, 2.0f, 2.0f, 2.0f};
+    p_d3d8_wire_patch_req_t pr = {
+        (uint64_t)(uintptr_t)segs, dev_h, 7u, 0u, 0u, 2u, 2u, 2u, 0u, 1u, 1u, 0u, 0u,
+    };
+    p_d3d8_wire_patch_req_t pd = {0ull, dev_h, 7u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    p_d3d8_wire_present_req_t pres;
+    memset(&pres, 0, sizeof(pres));
+    pres.dev_h = dev_h;
+    int rc = 0;
+    if (rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &su, sizeof(su), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_STREAM_SET, &sb, sizeof(sb), &sb_rep, sizeof(sb_rep)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &fvf, sizeof(fvf), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_PROCESS_VERTICES, &pv, sizeof(pv), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_PATCH_DRAW, &pr, sizeof(pr), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_PATCH_DRAW, &pd, sizeof(pd), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_DEV_PRESENT, &pres, sizeof(pres), &st, sizeof(st)) != 0) rc = 51;
+    p_d3d8_wire_handle_req_t h1 = {dev_h, sr.handle}, h2 = {dev_h, dr.handle};
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &h1, sizeof(h1), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &h2, sizeof(h2), &st, sizeof(st));
+    return rc;
+}
+
+int main(int argc, char **argv) {
+    const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
+    bs_host_create_info_t info;
+    memset(&info, 0, sizeof(info));
+    info.size = (uint32_t)sizeof(info);
+    info.abi_version = BS_HOST_ABI_VERSION;
+    info.window_mode = BS_HOST_WINDOW_HEADLESS;
+    bs_host_t *host = bs_host_create(&info);
+    if (!host) return 1;
+    uint32_t sid = 0u;
+    if (bs_host_load_plugin(host, bundle, &sid) != BS_FORGE_OK) {
+        bs_host_destroy(host);
+        return 2;
+    }
+    bs_cap_info_v1_t cap;
+    memset(&cap, 0, sizeof(cap));
+    if (bs_host_resolve_capability(host, BS_CAP_DOMAIN_FEATURE, P_D3D8_CAP_GUEST_RPC,
+                                   &cap) != BS_FORGE_OK || !cap.service_ptr) {
+        bs_host_destroy(host);
+        return 3;
+    }
+    const bs_guest_rpc_service_v1_t *rpc = (const bs_guest_rpc_service_v1_t *)cap.service_ptr;
+    p_d3d8_wire_dev_create_req_t cr;
+    memset(&cr, 0, sizeof(cr));
+    cr.sdk_version = P_D3D8_SDK_VER_81;
+    cr.dev_type = P_D3D8_DEVTYPE_HAL;
+    cr.pp.bb_width = 64u;
+    cr.pp.bb_height = 64u;
+    cr.pp.bb_format = P_D3D8_FMT_A8R8G8B8;
+    cr.pp.windowed = 1u;
+    cr.pp.auto_ds = 1u;
+    cr.pp.auto_ds_fmt = P_D3D8_FMT_D24S8;
+    p_d3d8_wire_dev_rep_t dev;
+    int rc = (rpc_do(rpc, P_D3D8_OP_DEV_CREATE, &cr, sizeof(cr), &dev, sizeof(dev)) == 0 &&
+              dev.status == P_D3D8_OK) ? 0 : 4;
+    if (rc == 0) rc = check_clear_and_xyzrhw(rpc, dev.dev_h);
+    if (rc == 0) rc = check_custom_shader_draw(rpc, dev.dev_h);
+    if (rc == 0) rc = check_state_blocks(rpc, dev.dev_h);
+    if (rc == 0) rc = check_3d_lit_tex_fan(rpc, dev.dev_h);
+    if (rc == 0) rc = check_proc_and_patch(rpc, dev.dev_h);
+    p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
+    p_d3d8_wire_status_rep_t st;
+    if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
+    bs_host_destroy(host);
+    if (rc != 0) {
+        fprintf(stderr, "[FAIL] test_p_d3d8_kind6_gpu rc=%d\n", rc);
+        return rc;
+    }
+    printf("[PASS] test_p_d3d8_kind6_gpu (Clear, XYZRHW blend, vs_1_1/ps_1_1, SB, 3D lit+tex fan, patch)\n");
+    return 0;
+}
