@@ -1,4 +1,4 @@
-# Blacksmith Direct3D 8 Patron (Clean-Slate C++20 SDK Rebuild, v0.3.0.1)
+# Blacksmith Direct3D 8 Patron (Clean-Slate C++20 SDK Rebuild, v0.3.0.2)
 # Builds strictly against an installed Blacksmith SDK (zero Blacksmith repo access).
 
 BLACKSMITH_SDK      ?= $(HOME)/Library/Application Support/Blacksmith/SDK
@@ -10,7 +10,7 @@ include $(subst $(_BS_SP),\$(_BS_SP),$(BLACKSMITH_SDK))/share/blacksmith-sdk.mk
 
 PATRON_NAME     := d3d8
 PATRON_TITLE    := Blacksmith Direct3D 8 Patron
-PATRON_VERSION  := 0.3.0.1
+PATRON_VERSION  := 0.3.0.2
 PATRON_PROVIDES := driver.d3d8,guest.rpc.d3d8
 BUILD           := build
 OBJ             := $(BUILD)/obj
