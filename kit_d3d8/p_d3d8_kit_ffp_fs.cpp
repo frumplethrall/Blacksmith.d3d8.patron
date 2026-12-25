@@ -77,5 +77,83 @@ ValueId fetch_ta(FfpFsCtx &c, uint8_t ta) noexcept {
     return v;
 }
 
+using TexOpFn = ValueId (*)(FfpFsCtx &) noexcept;
+
+ValueId op_sel1(FfpFsCtx &c) noexcept { return c.a1; }
+ValueId op_sel2(FfpFsCtx &c) noexcept { return c.a2; }
+template <int Scale>
+ValueId op_mod(FfpFsCtx &c) noexcept {
+    ValueId r = c.b.binop(Op::FMul, c.a1, c.a2);
+    if constexpr (Scale > 1) {
+        float s = static_cast<float>(Scale);
+        r = sat_v4(c.m, c.b, c.b.binop(Op::FMul, r, c.m.c_f4(s, s, s, s)));
+    }
+    return r;
+}
+template <int Mode>
+ValueId op_addsub(FfpFsCtx &c) noexcept {
+    ValueId half = c.m.c_f4(0.5f, 0.5f, 0.5f, 0.5f);
+    if constexpr (Mode == 0) return sat_v4(c.m, c.b, c.b.binop(Op::FAdd, c.a1, c.a2));
+    if constexpr (Mode == 1) return sat_v4(c.m, c.b, c.b.binop(Op::FSub, c.b.binop(Op::FAdd, c.a1, c.a2), half));
+    if constexpr (Mode == 2) {
+        ValueId s = c.b.binop(Op::FSub, c.b.binop(Op::FAdd, c.a1, c.a2), half);
+        return sat_v4(c.m, c.b, c.b.binop(Op::FMul, s, c.m.c_f4(2.0f, 2.0f, 2.0f, 2.0f)));
+    }
+    if constexpr (Mode == 3) return sat_v4(c.m, c.b, c.b.binop(Op::FSub, c.a1, c.a2));
+    ValueId sum = c.b.binop(Op::FAdd, c.a1, c.a2);
+    return sat_v4(c.m, c.b, c.b.binop(Op::FSub, sum, c.b.binop(Op::FMul, c.a1, c.a2)));
+}
+template <int Src>
+ValueId op_blend_a(FfpFsCtx &c) noexcept {
+    ValueId v = (Src == 0) ? c.diff : (Src == 1) ? c.tex : (Src == 2) ? c.tfac : c.cur;
+    ValueId a = splat_scalar(c.m, c.b, c.b.extract_elt(v, 3u), 4u);
+    if constexpr (Src == 4) {
+        ValueId inv = c.b.binop(Op::FSub, c.m.c_f4(1.0f, 1.0f, 1.0f, 1.0f),
+                                splat_scalar(c.m, c.b, c.b.extract_elt(c.tex, 3u), 4u));
+        return sat_v4(c.m, c.b, c.b.binop(Op::FAdd, c.a1, c.b.binop(Op::FMul, c.a2, inv)));
+    }
+    return mix_v4(c.m, c.b, c.a2, c.a1, a);
+}
+template <bool Inv, bool ColorMul>
+ValueId op_mod_add(FfpFsCtx &c) noexcept {
+    ValueId one = c.m.c_f4(1.0f, 1.0f, 1.0f, 1.0f);
+    ValueId a1a = splat_scalar(c.m, c.b, c.b.extract_elt(c.a1, 3u), 4u);
+    if constexpr (!ColorMul) {
+        ValueId f = Inv ? c.b.binop(Op::FSub, one, a1a) : a1a;
+        return sat_v4(c.m, c.b, c.b.binop(Op::FAdd, c.a1, c.b.binop(Op::FMul, f, c.a2)));
+    }
+    ValueId f = Inv ? c.b.binop(Op::FSub, one, c.a1) : c.a1;
+    return sat_v4(c.m, c.b, c.b.binop(Op::FAdd, c.b.binop(Op::FMul, f, c.a2), a1a));
+}
+template <bool Lum>
+ValueId op_bump(FfpFsCtx &c) noexcept {
+    c.bump_du = c.b.extract_elt(c.tex, 0u);
+    c.bump_dv = c.b.extract_elt(c.tex, 1u);
+    c.bump_lum = c.b.extract_elt(c.tex, 2u);
+    c.has_bump = true;
+    c.has_bump_lum = Lum;
+    return c.cur;
+}
+ValueId op_dot3(FfpFsCtx &c) noexcept {
+    ValueId half = c.m.c_f4(0.5f, 0.5f, 0.5f, 0.5f);
+    ValueId p1 = v4_xyz(c.b, c.b.binop(Op::FSub, c.a1, half));
+    ValueId p2 = v4_xyz(c.b, c.b.binop(Op::FSub, c.a2, half));
+    ValueId d = sat_s(c.m, c.b, c.b.binop(Op::FMul, c.m.c_float(4.0f), emit_fdot(c.m, c.b, p1, p2, 3u)));
+    return splat_scalar(c.m, c.b, d, 4u);
+}
+ValueId op_mad(FfpFsCtx &c) noexcept {
+    return sat_v4(c.m, c.b, c.b.binop(Op::FAdd, c.a0, c.b.binop(Op::FMul, c.a1, c.a2)));
+}
+ValueId op_lerp(FfpFsCtx &c) noexcept { return mix_v4(c.m, c.b, c.a2, c.a1, c.a0); }
+
+constexpr std::array<TexOpFn, 27> kTexOps = {
+    &op_sel1, &op_sel1, &op_sel1, &op_sel2, &op_mod<1>, &op_mod<2>, &op_mod<4>,
+    &op_addsub<0>, &op_addsub<1>, &op_addsub<2>, &op_addsub<3>, &op_addsub<4>,
+    &op_blend_a<0>, &op_blend_a<1>, &op_blend_a<2>, &op_blend_a<4>, &op_blend_a<3>,
+    &op_mod<1>, &op_mod_add<false, false>, &op_mod_add<false, true>,
+    &op_mod_add<true, false>, &op_mod_add<true, true>, &op_bump<false>, &op_bump<true>,
+    &op_dot3, &op_mad, &op_lerp,
+};
+
 } // namespace
 } // namespace d3d8::kit
