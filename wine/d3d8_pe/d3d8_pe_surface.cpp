@@ -9,8 +9,8 @@ namespace d3d8::pe {
 SurfaceObject::SurfaceObject(const SurfaceInit &i) noexcept
     : dev_(i.dev), container_(i.container), handle_(i.handle), dev_h_(i.dev_h), mip_(i.mip),
       slice_(i.slice), desc_(i.desc), owns_tex_(i.owns_tex), lockable_(i.lockable),
-      locked_(false), shadow_(nullptr), shadow_bytes_(0u), row_pitch_(0u), lock_off_(0u),
-      lock_flags_(0u), lock_rect_{0, 0, 0, 0}, priv_() {
+      locked_(false), shadow_(nullptr), shadow_cap_(0u), shadow_bytes_(0u), row_pitch_(0u),
+      lock_off_(0u), lock_flags_(0u), lock_rect_{0, 0, 0, 0}, priv_() {
     if (dev_) dev_->AddRef();
     if (container_) container_->AddRef();
 }
@@ -58,7 +58,9 @@ HRESULT STDMETHODCALLTYPE SurfaceObject::GetDesc(D3DSURFACE_DESC *out_desc) {
 
 HRESULT STDMETHODCALLTYPE SurfaceObject::LockRect(D3DLOCKED_RECT *locked, const RECT *rect,
                                                   DWORD flags) {
-    if (!locked || locked_ || (!lockable_ && desc_.Pool == D3DPOOL_DEFAULT)) {
+    const bool is_rt = (desc_.Usage & D3DUSAGE_RENDERTARGET) != 0u;
+    const bool ro_rt = is_rt && ((flags & D3DLOCK_READONLY) != 0u);
+    if (!locked || locked_ || (!lockable_ && !ro_rt && desc_.Pool == D3DPOOL_DEFAULT)) {
         return D3DERR_INVALIDCALL;
     }
     RECT r{0, 0, static_cast<LONG>(desc_.Width), static_cast<LONG>(desc_.Height)};
@@ -70,13 +72,35 @@ HRESULT STDMETHODCALLTYPE SurfaceObject::LockRect(D3DLOCKED_RECT *locked, const 
         }
         r = *rect;
     }
-    row_pitch_ = pe_calc_row_pitch(desc_.Format, desc_.Width);
-    shadow_bytes_ = pe_calc_surface_bytes(desc_.Format, desc_.Width, desc_.Height);
-    if (!shadow_) {
-        shadow_ = static_cast<uint8_t *>(bs_wine_patron_calloc(1u, shadow_bytes_ ? shadow_bytes_ : 1u));
-        if (!shadow_) return E_OUTOFMEMORY;
+    const bool tiny_ro = (desc_.Pool == D3DPOOL_DEFAULT) && ro_rt && r.left == 0 && r.top == 0;
+    const uint32_t pitch_w = tiny_ro ? static_cast<uint32_t>(r.right) : desc_.Width;
+    const uint32_t alloc_h = tiny_ro ? static_cast<uint32_t>(r.bottom) : desc_.Height;
+    row_pitch_ = pe_calc_row_pitch(desc_.Format, pitch_w);
+    shadow_bytes_ = pe_calc_surface_bytes(desc_.Format, pitch_w, alloc_h);
+    const uint32_t need = shadow_bytes_ ? shadow_bytes_ : 1u;
+    if (!shadow_ || shadow_cap_ < need) {
+        auto *buf = static_cast<uint8_t *>(bs_wine_patron_calloc(1u, need));
+        if (!buf) return E_OUTOFMEMORY;
+        if (shadow_) bs_wine_patron_free(shadow_);
+        shadow_ = buf;
+        shadow_cap_ = need;
     }
-    uint32_t y_off = r.top ? pe_calc_surface_bytes(desc_.Format, desc_.Width, static_cast<uint32_t>(r.top)) : 0u;
+    if (desc_.Pool == D3DPOOL_DEFAULT && is_rt && (flags & D3DLOCK_DISCARD) == 0u && dev_h_ != 0u) {
+        p_d3d8_wire_readback_req_t rb;
+        rb.dst_ptr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(shadow_));
+        rb.dev_h = dev_h_;
+        rb.width = static_cast<uint32_t>(r.right);
+        rb.height = static_cast<uint32_t>(r.bottom);
+        rb.row_pitch = row_pitch_;
+        rb.byte_size = shadow_bytes_;
+        rb.flags = handle_;
+        p_d3d8_wire_status_rep_t rep{0, 0u};
+        if (!rpc_call_ptr(P_D3D8_OP_READBACK_RT, rb, rep, BS_WPB_PTR_MASK_OUT(0u)) ||
+            rep.status != P_D3D8_OK) {
+            return D3DERR_INVALIDCALL;
+        }
+    }
+    uint32_t y_off = r.top ? pe_calc_surface_bytes(desc_.Format, pitch_w, static_cast<uint32_t>(r.top)) : 0u;
     uint32_t x_off = pe_calc_row_pitch(desc_.Format, static_cast<uint32_t>(r.left));
     lock_off_ = y_off + x_off;
     lock_rect_ = r;

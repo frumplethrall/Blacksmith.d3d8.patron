@@ -55,7 +55,7 @@ private:
     D3DSURFACE_DESC   desc_;
     bool              owns_tex_, lockable_, locked_;
     uint8_t          *shadow_;
-    uint32_t          shadow_bytes_, row_pitch_, lock_off_;
+    uint32_t          shadow_cap_, shadow_bytes_, row_pitch_, lock_off_;
     DWORD             lock_flags_;
     RECT              lock_rect_;
     PrivateDataStore  priv_;
