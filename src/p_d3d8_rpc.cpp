@@ -30,11 +30,20 @@ int op_ping(RpcRouter &router, const RpcCall &call) noexcept {
     return rc;
 }
 
+int op_batch_noop(RpcRouter &router, const RpcCall &call) noexcept {
+    p_d3d8_wire_noop_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_noop_req_t *>(call.in_buf));
+    return router.handle_batch_noop(&req);
+}
+
 constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
     std::array<RpcSlot, P_D3D8_OP_MAX> tbl{};
     tbl[P_D3D8_OP_PING] = {
         static_cast<uint32_t>(sizeof(p_d3d8_wire_ping_req_t)),
         static_cast<uint32_t>(sizeof(p_d3d8_wire_ping_rep_t)), &op_ping,
+    };
+    tbl[P_D3D8_OP_BATCH_NOOP] = {
+        static_cast<uint32_t>(sizeof(p_d3d8_wire_noop_req_t)), 0u, &op_batch_noop,
     };
     return tbl;
 }
@@ -49,6 +58,7 @@ RpcRouter::RpcRouter(const RpcDeps &deps) noexcept
     svc_.abi_version = BS_GUEST_RPC_ABI_V1;
     svc_.ctx = this;
     svc_.call = &RpcRouter::call_rpc_abi;
+    svc_.exec_batch = &RpcRouter::batch_rpc_abi;
 }
 
 const bs_guest_rpc_service_v1_t *RpcRouter::service() const noexcept { return &svc_; }
@@ -93,6 +103,46 @@ int RpcRouter::call_rpc_abi(void *ctx, uint32_t sub_op, const void *in_buf, uint
     if (!ctx) return BS_FORGE_ERR_INVALID;
     RpcCall call{sub_op, in_buf, in_len, out_buf, out_cap, out_len};
     return static_cast<RpcRouter *>(ctx)->dispatch_one(call);
+}
+
+int RpcRouter::handle_batch_noop(const p_d3d8_wire_noop_req_t *req) noexcept {
+    if (!req) return BS_FORGE_ERR_INVALID;
+    LockGuard guard(&lock_);
+    batch_noops_ += req->delta;
+    return BS_FORGE_OK;
+}
+
+uint32_t RpcRouter::batch_noop_count() const noexcept {
+    LockGuard guard(&lock_);
+    return batch_noops_;
+}
+
+int RpcRouter::exec_batch_stream(const uint8_t *stream, uint32_t stream_bytes) noexcept {
+    if (!stream && stream_bytes > 0u) return BS_FORGE_ERR_INVALID;
+    uint32_t off = 0u;
+    while (off < stream_bytes) {
+        if (stream_bytes - off < sizeof(bs_guest_rpc_batch_hdr_t)) {
+            return BS_FORGE_ERR_INVALID;
+        }
+        bs_guest_rpc_batch_hdr_t hdr;
+        bs_mem::copy_obj(hdr, *reinterpret_cast<const bs_guest_rpc_batch_hdr_t *>(stream + off));
+        off += static_cast<uint32_t>(sizeof(hdr));
+        uint32_t align = BS_GUEST_RPC_BATCH_HDR_ALIGN - 1u;
+        uint32_t aligned = (hdr.payload_bytes + align) & ~align;
+        if (aligned < hdr.payload_bytes || stream_bytes - off < aligned) {
+            return BS_FORGE_ERR_INVALID;
+        }
+        RpcCall call{hdr.sub_op, stream + off, hdr.payload_bytes, nullptr, 0u, nullptr};
+        int rc = dispatch_one(call);
+        if (rc != BS_FORGE_OK) return rc;
+        off += aligned;
+    }
+    return BS_FORGE_OK;
+}
+
+int RpcRouter::batch_rpc_abi(void *ctx, const uint8_t *stream, uint32_t stream_bytes) {
+    if (!ctx) return BS_FORGE_ERR_INVALID;
+    return static_cast<RpcRouter *>(ctx)->exec_batch_stream(stream, stream_bytes);
 }
 
 } // namespace d3d8
