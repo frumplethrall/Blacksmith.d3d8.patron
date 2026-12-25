@@ -51,6 +51,16 @@ private:
     bs_buf_id                             id_;
 };
 
+struct BufInfo {
+    bs_buf_id id{};
+    uint32_t  byte_size{}, format{}, fvf{}, is_index{};
+};
+
+struct TexInfo {
+    bs_tex_id id{};
+    uint32_t  kind{}, format{}, mtl_fmt{}, width{}, height{};
+};
+
 class ResourceMgr final : NonCopyable {
 public:
     explicit ResourceMgr(const ResourceDeps &deps) noexcept;
@@ -73,6 +83,13 @@ public:
     void      destroy_device_resources(uint32_t dev_h) noexcept;
     bs_buf_id lookup_buf(uint32_t dev_h, uint32_t buf_h) noexcept;
     bs_tex_id lookup_tex(uint32_t dev_h, uint32_t tex_h) noexcept;
+    bool      get_buf_info(uint32_t dev_h, uint32_t buf_h, BufInfo &out) noexcept;
+    bool      get_tex_info(uint32_t dev_h, uint32_t tex_h, TexInfo &out) noexcept;
+    int       read_buf_cpu(uint32_t dev_h, uint32_t buf_h, uint32_t off,
+                           void *dst, uint32_t bytes) noexcept;
+    int       write_buf_cpu(uint32_t dev_h, uint32_t buf_h, uint32_t off,
+                            const void *src, uint32_t bytes) noexcept;
+    void      set_pre_copy_hook(DeviceMgr::DestroyHookFn fn, void *ctx) noexcept;
 
 private:
     struct BufEntry;
@@ -92,6 +109,8 @@ private:
     bs_mem::Vec<bs_mem::Unique<BufEntry>> bufs_;
     bs_mem::Vec<bs_mem::Unique<TexEntry>> texs_;
     PaletteBank                           pals_;
+    DeviceMgr::DestroyHookFn              copy_hook_ = nullptr;
+    void                                 *copy_ctx_ = nullptr;
 };
 
 } // namespace d3d8

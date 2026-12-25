@@ -3,7 +3,7 @@
  * Metal 4 opaque Resource & Pool manager (DEFAULT / MANAGED / SYSTEMMEM) for
  * Direct3D 8 buffers, 2D/Cube/Volume textures, surfaces, copies, and palettes.
  */
-#include "p_d3d8_resources.hpp"
+#include "p_d3d8_resources_priv.hpp"
 #include "p_d3d8_convert.hpp"
 #include "p_d3d8_formats.hpp"
 
@@ -39,19 +39,6 @@ private:
 };
 
 } // namespace
-
-struct ResourceMgr::BufEntry {
-    uint32_t             handle, dev_h, byte_size, usage, fvf, format, pool, is_index;
-    ForgeBufGuard        gpu;
-    bs_mem::Vec<uint8_t> shadow;
-};
-
-struct ResourceMgr::TexEntry {
-    uint32_t             handle, dev_h, kind, width, height, depth, levels;
-    uint32_t             usage, format, pool, lockable;
-    ForgeTexGuard        gpu;
-    bs_mem::Vec<uint8_t> shadow; /* Slice-0 / mip-0 CPU backing for SYSTEMMEM/MANAGED */
-};
 
 ForgeBufGuard::ForgeBufGuard(ForgeBufGuard &&o) noexcept
     : res_(o.res_), sync_(o.sync_), id_(o.id_) { o.id_ = bs_buf_id{}; }
@@ -371,6 +358,14 @@ int ResourceMgr::blit_tex_to_tex(bs_tex_id src, bs_tex_id dst,
 }
 
 int ResourceMgr::copy_rects(const p_d3d8_wire_tex_copy_req_t &req) noexcept {
+    DeviceMgr::DestroyHookFn hook = nullptr;
+    void *hctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        hook = copy_hook_;
+        hctx = copy_ctx_;
+    }
+    if (hook) hook(hctx, req.dev_h);
     LockGuard guard(&lock_);
     TexEntry *dst = find_tex(req.dev_h, req.dst_h);
     if (!dst) return P_D3D8_ERR_INVALID;
