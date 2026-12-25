@@ -67,7 +67,7 @@ void announce_active_patron(const bs_forge_window_service_v1_t *win) noexcept {
     constexpr size_t kMinSz = offsetof(bs_forge_window_service_v1_t, set_active_patron) +
                               sizeof(win->set_active_patron);
     if (win && win->size >= kMinSz && win->set_active_patron) {
-        win->set_active_patron(win->ctx, "d3d8", "0.3.0.2");
+        win->set_active_patron(win->ctx, "d3d8", "0.3.0.3");
     }
 }
 
