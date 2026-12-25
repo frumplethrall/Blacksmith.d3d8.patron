@@ -35,29 +35,38 @@ struct FfpCacheSlot {
 };
 
 struct ShaderMgr::Impl {
-    bs_mem::Vec<VsSlot>       vs_slots;
-    bs_mem::Vec<PsSlot>       ps_slots;
-    bs_mem::Vec<DevShaderBank> banks;
-    bs_mem::Vec<FfpCacheSlot> ffp_cache;
-    LibPair                   util_libs[kUtilCount]{};
-    uint32_t                  next_vs = 0u;
-    uint32_t                  next_ps = 0u;
-    bool                      util_ready = false;
+    bs_mem::Vec<bs_mem::Unique<VsSlot>>        vs_slots;
+    bs_mem::Vec<bs_mem::Unique<PsSlot>>        ps_slots;
+    bs_mem::Vec<bs_mem::Unique<DevShaderBank>> banks;
+    bs_mem::Vec<bs_mem::Unique<FfpCacheSlot>>  ffp_cache;
+    LibPair                                    util_libs[kUtilCount]{};
+    uint32_t                                   next_vs = 0u;
+    uint32_t                                   next_ps = 0u;
+    bool                                       util_ready = false;
+
+    template <typename T>
+    static void erase_at(bs_mem::Vec<bs_mem::Unique<T>> &v, size_t idx) noexcept {
+        if (idx + 1u < v.size()) v[idx] = static_cast<bs_mem::Unique<T> &&>(v[v.size() - 1u]);
+        v.pop_back();
+    }
 
     DevShaderBank *find_bank(uint32_t dev_h) noexcept {
         for (size_t i = 0u; i < banks.size(); ++i) {
-            if (banks[i].dev_h == dev_h) return &banks[i];
+            if (banks[i] && banks[i]->dev_h == dev_h) return banks[i].get();
         }
         return nullptr;
     }
 
     DevShaderBank *ensure_bank(uint32_t dev_h) noexcept {
         if (DevShaderBank *b = find_bank(dev_h)) return b;
-        DevShaderBank fresh{};
-        fresh.dev_h = dev_h;
+        auto fresh = bs_mem::make_unique<DevShaderBank>();
+        if (!fresh) return nullptr;
+        bs_mem::zero_obj(*fresh);
+        fresh->dev_h = dev_h;
+        DevShaderBank *ptr = fresh.get();
         size_t prev = banks.size();
-        banks.push_back(fresh);
-        return banks.size() > prev ? &banks[prev] : nullptr;
+        banks.push_back(static_cast<bs_mem::Unique<DevShaderBank> &&>(fresh));
+        return banks.size() > prev ? ptr : nullptr;
     }
 };
 
@@ -67,11 +76,11 @@ ShaderMgr::ShaderMgr(const ShaderDeps &deps) noexcept
 
 ShaderMgr::~ShaderMgr() noexcept {
     if (!impl_) return;
-    for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) release_lib(impl_->vs_slots[i].lib);
-    for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) release_lib(impl_->ps_slots[i].lib);
+    for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) release_lib(impl_->vs_slots[i]->lib);
+    for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) release_lib(impl_->ps_slots[i]->lib);
     for (size_t i = 0u; i < impl_->ffp_cache.size(); ++i) {
-        release_lib(impl_->ffp_cache[i].libs.vs_lib);
-        release_lib(impl_->ffp_cache[i].libs.fs_lib);
+        release_lib(impl_->ffp_cache[i]->libs.vs_lib);
+        release_lib(impl_->ffp_cache[i]->libs.fs_lib);
     }
     for (uint32_t u = 0u; u < kUtilCount; ++u) {
         release_lib(impl_->util_libs[u].vs_lib);
@@ -112,40 +121,43 @@ int ShaderMgr::create_vs(const p_d3d8_wire_vs_create_req_t &req,
     if (req.decl_ptr == 0ull || req.decl_dwords == 0u || req.decl_dwords > 512u) {
         return P_D3D8_ERR_INVALID;
     }
-    VsSlot slot{};
-    slot.dev_h = req.dev_h;
+    auto slot = bs_mem::make_unique<VsSlot>();
+    if (!slot) return P_D3D8_ERR_NOMEM;
+    bs_mem::zero_obj(*slot);
+    slot->dev_h = req.dev_h;
     const auto *decl_p = reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(req.decl_ptr));
-    if (!kit_.decode_vdecl(decl_p, req.decl_dwords, slot.decl)) return P_D3D8_ERR_INVALID;
+    if (!kit_.decode_vdecl(decl_p, req.decl_dwords, slot->decl)) return P_D3D8_ERR_INVALID;
     if (req.func_ptr != 0ull) {
         if (req.func_dwords < 2u || req.func_dwords > 1024u) return P_D3D8_ERR_INVALID;
         const auto *fp = reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(req.func_ptr));
         AirModule air;
-        int rc = kit_.compile_vs11(slot.decl, fp, req.func_dwords, 0u, air);
+        int rc = kit_.compile_vs11(slot->decl, fp, req.func_dwords, 0u, air);
         if (rc != P_D3D8_OK) return rc;
-        slot.lib = submit_air_lib(air.air);
-        if (!BS_LIB_ID_IS_VALID(slot.lib)) return P_D3D8_ERR_INVALID;
-        slot.has_func = true;
+        slot->lib = submit_air_lib(air.air);
+        if (!BS_LIB_ID_IS_VALID(slot->lib)) return P_D3D8_ERR_INVALID;
+        slot->has_func = true;
     }
     LockGuard g(&lock_);
     DevShaderBank *bank = impl_->ensure_bank(req.dev_h);
     if (!bank) {
-        release_lib(slot.lib);
+        release_lib(slot->lib);
         return P_D3D8_ERR_NOMEM;
     }
-    slot.handle = 0x10000001u | ((++impl_->next_vs) << 1u);
-    for (uint32_t c = 0u; c < slot.decl.const_count; ++c) {
-        uint32_t reg = slot.decl.consts[c].reg;
+    uint32_t handle = 0x10000001u | ((++impl_->next_vs) << 1u);
+    slot->handle = handle;
+    for (uint32_t c = 0u; c < slot->decl.const_count; ++c) {
+        uint32_t reg = slot->decl.consts[c].reg;
         if (reg < kMaxVsConsts) {
-            bs_mem_copy(nullptr, bank->vs_c + reg * 4u, 16u, slot.decl.consts[c].val, 16u);
+            bs_mem_copy(nullptr, bank->vs_c + reg * 4u, 16u, slot->decl.consts[c].val, 16u);
         }
     }
     size_t prev = impl_->vs_slots.size();
-    impl_->vs_slots.push_back(slot);
+    impl_->vs_slots.push_back(static_cast<bs_mem::Unique<VsSlot> &&>(slot));
     if (impl_->vs_slots.size() == prev) {
-        release_lib(slot.lib);
+        release_lib(slot->lib);
         return P_D3D8_ERR_NOMEM;
     }
-    out.handle = slot.handle;
+    out.handle = handle;
     return P_D3D8_OK;
 }
 
@@ -153,10 +165,9 @@ int ShaderMgr::destroy_vs(uint32_t dev_h, uint32_t vs_h) noexcept {
     if (!impl_) return P_D3D8_ERR_INVALID;
     LockGuard g(&lock_);
     for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) {
-        if (impl_->vs_slots[i].dev_h == dev_h && impl_->vs_slots[i].handle == vs_h) {
-            release_lib(impl_->vs_slots[i].lib);
-            impl_->vs_slots[i] = impl_->vs_slots[impl_->vs_slots.size() - 1u];
-            impl_->vs_slots.pop_back();
+        if (impl_->vs_slots[i]->dev_h == dev_h && impl_->vs_slots[i]->handle == vs_h) {
+            release_lib(impl_->vs_slots[i]->lib);
+            Impl::erase_at(impl_->vs_slots, i);
             if (DevShaderBank *b = impl_->find_bank(dev_h); b && b->active_vs == vs_h) {
                 b->active_vs = 0u;
             }
@@ -185,21 +196,26 @@ int ShaderMgr::create_ps(const p_d3d8_wire_ps_create_req_t &req,
         release_lib(lid);
         return P_D3D8_ERR_NOMEM;
     }
-    PsSlot slot{};
-    slot.dev_h = req.dev_h;
-    slot.handle = 0x20000001u | ((++impl_->next_ps) << 1u);
-    slot.lib = lid;
-    slot.code.resize(req.func_dwords);
-    if (slot.code.size() == req.func_dwords) {
-        bs_mem_copy(nullptr, slot.code.data(), req.func_dwords * 4u, fp, req.func_dwords * 4u);
+    auto slot = bs_mem::make_unique<PsSlot>();
+    if (!slot) {
+        release_lib(lid);
+        return P_D3D8_ERR_NOMEM;
+    }
+    uint32_t handle = 0x20000001u | ((++impl_->next_ps) << 1u);
+    slot->dev_h = req.dev_h;
+    slot->handle = handle;
+    slot->lib = lid;
+    slot->code.resize(req.func_dwords);
+    if (slot->code.size() == req.func_dwords) {
+        bs_mem_copy(nullptr, slot->code.data(), req.func_dwords * 4u, fp, req.func_dwords * 4u);
     }
     size_t prev = impl_->ps_slots.size();
-    impl_->ps_slots.push_back(static_cast<PsSlot &&>(slot));
+    impl_->ps_slots.push_back(static_cast<bs_mem::Unique<PsSlot> &&>(slot));
     if (impl_->ps_slots.size() == prev) {
         release_lib(lid);
         return P_D3D8_ERR_NOMEM;
     }
-    out.handle = impl_->ps_slots[prev].handle;
+    out.handle = handle;
     return P_D3D8_OK;
 }
 
@@ -207,12 +223,9 @@ int ShaderMgr::destroy_ps(uint32_t dev_h, uint32_t ps_h) noexcept {
     if (!impl_) return P_D3D8_ERR_INVALID;
     LockGuard g(&lock_);
     for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
-        if (impl_->ps_slots[i].dev_h == dev_h && impl_->ps_slots[i].handle == ps_h) {
-            release_lib(impl_->ps_slots[i].lib);
-            if (i + 1u < impl_->ps_slots.size()) {
-                impl_->ps_slots[i] = static_cast<PsSlot &&>(impl_->ps_slots[impl_->ps_slots.size() - 1u]);
-            }
-            impl_->ps_slots.pop_back();
+        if (impl_->ps_slots[i]->dev_h == dev_h && impl_->ps_slots[i]->handle == ps_h) {
+            release_lib(impl_->ps_slots[i]->lib);
+            Impl::erase_at(impl_->ps_slots, i);
             if (DevShaderBank *b = impl_->find_bank(dev_h); b && b->active_ps == ps_h) {
                 b->active_ps = 0u;
             }
@@ -291,7 +304,7 @@ int ShaderMgr::bind_vs(uint32_t dev_h, uint32_t vs_h, uint32_t do_set,
         if ((vs_h & 1u) != 0u) {
             bool found = false;
             for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) {
-                if (impl_->vs_slots[i].dev_h == dev_h && impl_->vs_slots[i].handle == vs_h) found = true;
+                if (impl_->vs_slots[i]->dev_h == dev_h && impl_->vs_slots[i]->handle == vs_h) found = true;
             }
             if (!found) return P_D3D8_ERR_INVALID;
         }
@@ -312,7 +325,7 @@ int ShaderMgr::bind_ps(uint32_t dev_h, uint32_t ps_h, uint32_t do_set,
         if (ps_h != 0u) {
             bool found = false;
             for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
-                if (impl_->ps_slots[i].dev_h == dev_h && impl_->ps_slots[i].handle == ps_h) found = true;
+                if (impl_->ps_slots[i]->dev_h == dev_h && impl_->ps_slots[i]->handle == ps_h) found = true;
             }
             if (!found) return P_D3D8_ERR_INVALID;
         }
@@ -373,8 +386,8 @@ int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
     {
         LockGuard g(&lock_);
         for (size_t i = 0u; i < impl_->ffp_cache.size(); ++i) {
-            if (impl_->ffp_cache[i].key_hash == h && ffp_key_eq(impl_->ffp_cache[i].key, key)) {
-                out = impl_->ffp_cache[i].libs;
+            if (impl_->ffp_cache[i]->key_hash == h && ffp_key_eq(impl_->ffp_cache[i]->key, key)) {
+                out = impl_->ffp_cache[i]->libs;
                 return P_D3D8_OK;
             }
         }
@@ -389,8 +402,17 @@ int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
         release_lib(fl);
         return P_D3D8_ERR_INVALID;
     }
+    auto slot = bs_mem::make_unique<FfpCacheSlot>();
+    if (!slot) {
+        release_lib(vl);
+        release_lib(fl);
+        return P_D3D8_ERR_NOMEM;
+    }
+    slot->key_hash = h;
+    bs_mem::copy_obj(slot->key, key);
+    slot->libs = {vl, fl};
     LockGuard g(&lock_);
-    impl_->ffp_cache.push_back(FfpCacheSlot{h, key, {vl, fl}});
+    impl_->ffp_cache.push_back(static_cast<bs_mem::Unique<FfpCacheSlot> &&>(slot));
     out = {vl, fl};
     return P_D3D8_OK;
 }
@@ -444,26 +466,19 @@ void ShaderMgr::destroy_device_shaders(uint32_t dev_h) noexcept {
     if (!impl_) return;
     LockGuard g(&lock_);
     for (size_t i = impl_->vs_slots.size(); i > 0u; --i) {
-        if (impl_->vs_slots[i - 1u].dev_h == dev_h) {
-            release_lib(impl_->vs_slots[i - 1u].lib);
-            impl_->vs_slots[i - 1u] = impl_->vs_slots[impl_->vs_slots.size() - 1u];
-            impl_->vs_slots.pop_back();
+        if (impl_->vs_slots[i - 1u]->dev_h == dev_h) {
+            release_lib(impl_->vs_slots[i - 1u]->lib);
+            Impl::erase_at(impl_->vs_slots, i - 1u);
         }
     }
     for (size_t i = impl_->ps_slots.size(); i > 0u; --i) {
-        if (impl_->ps_slots[i - 1u].dev_h == dev_h) {
-            release_lib(impl_->ps_slots[i - 1u].lib);
-            if (i < impl_->ps_slots.size()) {
-                impl_->ps_slots[i - 1u] = static_cast<PsSlot &&>(impl_->ps_slots[impl_->ps_slots.size() - 1u]);
-            }
-            impl_->ps_slots.pop_back();
+        if (impl_->ps_slots[i - 1u]->dev_h == dev_h) {
+            release_lib(impl_->ps_slots[i - 1u]->lib);
+            Impl::erase_at(impl_->ps_slots, i - 1u);
         }
     }
     for (size_t i = impl_->banks.size(); i > 0u; --i) {
-        if (impl_->banks[i - 1u].dev_h == dev_h) {
-            impl_->banks[i - 1u] = impl_->banks[impl_->banks.size() - 1u];
-            impl_->banks.pop_back();
-        }
+        if (impl_->banks[i - 1u]->dev_h == dev_h) Impl::erase_at(impl_->banks, i - 1u);
     }
 }
 
