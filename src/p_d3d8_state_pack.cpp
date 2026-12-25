@@ -234,5 +234,104 @@ uint8_t pack_ffp_stages(const DeviceState &st, const uint8_t tex_kinds[kMaxStage
     return count;
 }
 
+void pack_ffp_uniforms(const DeviceState &st, ResolvedDrawState &out) noexcept {
+    FfpVsUniforms &v = out.vs_u;
+    mat4_mul(st.world[0], st.view, v.wv);
+    mat4_mul(v.wv, st.proj, v.wvp);
+    for (uint32_t i = 0u; i < 16u; ++i) v.proj[i] = st.proj[i];
+    mat3_inv_transpose(v.wv, v.norm_mat);
+    v.viewport[0] = out.vp_sc.vp_x;
+    v.viewport[1] = out.vp_sc.vp_y;
+    v.viewport[2] = 2.0f / out.vp_sc.vp_w;
+    v.viewport[3] = 2.0f / out.vp_sc.vp_h;
+    for (uint32_t k = 0u; k < 4u; ++k) {
+        v.mat_diffuse[k] = st.mat.diffuse[k];
+        v.mat_ambient[k] = st.mat.ambient[k];
+        v.mat_specular[k] = st.mat.specular[k];
+        v.mat_emissive[k] = st.mat.emissive[k];
+    }
+    v.mat_specular[3] = st.mat.power;
+    unpack_rgba(st.rs[139], v.global_ambient);
+    float fs = u32_f32(st.rs[36]);
+    float fe = u32_f32(st.rs[37]);
+    float fd = u32_f32(st.rs[38]);
+    float fspan = fe - fs;
+    float inv_span = (fspan > 1e-6f || fspan < -1e-6f) ? (1.0f / fspan) : 1.0f;
+    float fp[4] = {fs, fe, fd, inv_span};
+    float pp[4] = {u32_f32(st.rs[154]), u32_f32(st.rs[155]), u32_f32(st.rs[166]), 0.0f};
+    float ps[4] = {u32_f32(st.rs[158]), u32_f32(st.rs[159]), u32_f32(st.rs[160]), out.vp_sc.vp_h};
+    for (uint32_t k = 0u; k < 4u; ++k) {
+        v.fog_params[k] = fp[k];
+        v.point_params[k] = pp[k];
+        v.point_scale[k] = ps[k];
+    }
+    for (uint32_t p = 0u; p < kClipMax; ++p)
+        for (uint32_t k = 0u; k < 4u; ++k) v.clip_planes[p][k] = st.clip_planes[p][k];
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        for (uint32_t i = 0u; i < 16u; ++i) v.tex_mat[s][i] = st.tex_m[s][i];
+        v.stream_strides[s] = st.vb_stride[s];
+    }
+    for (uint32_t k = 0u; k < 4u; ++k) v.color_src[k] = st.rs[145u + k];
+    unpack_rgba(st.rs[60], out.fs_u.tfactor);
+    unpack_rgba(st.rs[34], out.fs_u.fog_color);
+    out.fs_u.fog_alpha[0] = fs;
+    out.fs_u.fog_alpha[1] = fe;
+    out.fs_u.fog_alpha[2] = fd;
+    out.fs_u.fog_alpha[3] = static_cast<float>(st.rs[24] & 0xFFu) / 255.0f;
+}
+
 } // namespace
+
+int StateMgr::build_draw_state(const DrawStateInput &in, ResolvedDrawState &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(in.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(in.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    bs_mem::zero_obj(out);
+    pack_vp_raster(*st, in.rt_w, in.rt_h, out);
+    pack_ds_blend(*st, in.has_depth != 0u, out);
+    pack_ffp_uniforms(*st, out);
+    out.ffp_key.fvf = in.fvf_or_vs;
+    out.ffp_key.light_mask = pack_ffp_lights(*st, out.vs_u);
+    out.ffp_key.clip_mask = st->rs[152] & 0x3Fu;
+    out.ffp_key.lighting = st->rs[137] != 0u ? 1u : 0u;
+    out.ffp_key.normalize_n = st->rs[143] != 0u ? 1u : 0u;
+    out.ffp_key.local_viewer = st->rs[142] != 0u ? 1u : 0u;
+    out.ffp_key.specular_en = st->rs[29] != 0u ? 1u : 0u;
+    out.ffp_key.color_vertex = st->rs[141] != 0u ? 1u : 0u;
+    out.ffp_key.fog_en = st->rs[28] != 0u ? 1u : 0u;
+    out.ffp_key.vtx_fog_mode = static_cast<uint8_t>(st->rs[140] & 3u);
+    out.ffp_key.tbl_fog_mode = static_cast<uint8_t>(st->rs[35] & 3u);
+    out.ffp_key.range_fog = st->rs[48] != 0u ? 1u : 0u;
+    out.ffp_key.alpha_test_en = st->rs[15] != 0u ? 1u : 0u;
+    out.ffp_key.alpha_func = static_cast<uint8_t>(st->rs[25] & 0xFu);
+    out.ffp_key.point_sprite = st->rs[156] != 0u ? 1u : 0u;
+    out.ffp_key.point_scale = st->rs[157] != 0u ? 1u : 0u;
+    out.ffp_key.flat_shade = (st->rs[9] == 1u) ? 1u : 0u;
+    out.ffp_key.stage_count = pack_ffp_stages(*st, in.tex_kinds, out.ffp_key, out.fs_u);
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        pack_sampler(st->tss[s], out.samplers[s]);
+        out.tex_h[s] = st->tex_h[s];
+        out.vb_h[s] = st->vb_h[s];
+        out.vb_stride[s] = st->vb_stride[s];
+    }
+    out.ib_h = st->ib_h;
+    out.base_vtx = st->base_vtx;
+    out.patch_segs_bits = st->rs[164];
+    if (st->rs[151] != 0u || st->rs[167] != 0u)
+        out.palette_count = st->max_world_used > 0u ? st->max_world_used : 1u;
+    return P_D3D8_OK;
+}
+
+uint32_t StateMgr::copy_world_palette(uint32_t dev_h, float *dst_mat4, uint32_t max_mats) noexcept {
+    LockGuard g(&lock_);
+    const DeviceState *st = impl_->find_dev(dev_h);
+    if (!st || !dst_mat4 || max_mats == 0u) return 0u;
+    uint32_t n = st->max_world_used > 0u ? st->max_world_used : 1u;
+    if (n > max_mats) n = max_mats;
+    if (n > kWorldMax) n = kWorldMax;
+    for (uint32_t i = 0u; i < n; ++i) mat4_mul(st->world[i], st->view, dst_mat4 + i * 16u);
+    return n;
+}
+
 } // namespace d3d8
