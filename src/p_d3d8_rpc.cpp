@@ -3,6 +3,8 @@
  * Table-driven C++20 O(1) Guest RPC router for Direct3D 8 Patron.
  */
 #include "p_d3d8_rpc.hpp"
+#include "p_d3d8_caps.hpp"
+#include "p_d3d8_device.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
 #include "bs_forge_services_contract.h"
@@ -36,15 +38,91 @@ int op_batch_noop(RpcRouter &router, const RpcCall &call) noexcept {
     return router.handle_batch_noop(&req);
 }
 
+int write_status(const RpcCall &call, int32_t st, uint32_t val) noexcept {
+    p_d3d8_wire_status_rep_t rep{st, val};
+    bs_mem::copy_obj(*static_cast<p_d3d8_wire_status_rep_t *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return BS_FORGE_OK;
+}
+
+template <typename Req, typename Rep, int (CapsOracle::*Fn)(const Req &, Rep &) const noexcept>
+int op_caps_rr(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.caps()) return BS_FORGE_ERR_INVALID;
+    Req req;
+    Rep rep;
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    (r.caps()->*Fn)(req, rep);
+    bs_mem::copy_obj(*static_cast<Rep *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(Rep));
+    return BS_FORGE_OK;
+}
+
+template <int (CapsOracle::*Fn)(const p_d3d8_wire_check_req_t &) const noexcept>
+int op_caps_chk(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.caps()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_check_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_check_req_t *>(call.in_buf));
+    return write_status(call, (r.caps()->*Fn)(req), 0u);
+}
+
+int op_adapter_id(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.caps()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_mode_req_t req;
+    p_d3d8_wire_adapter_id_rep_t rep;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_mode_req_t *>(call.in_buf));
+    r.caps()->get_adapter_id(req.adapter, rep);
+    bs_mem::copy_obj(*static_cast<p_d3d8_wire_adapter_id_rep_t *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return BS_FORGE_OK;
+}
+
+int op_mode_count(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.caps()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_mode_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_mode_req_t *>(call.in_buf));
+    return write_status(call, P_D3D8_OK, r.caps()->mode_count(req.adapter));
+}
+
+int op_cur_mode(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.caps()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_mode_req_t req;
+    p_d3d8_wire_mode_rep_t rep;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_mode_req_t *>(call.in_buf));
+    r.caps()->current_mode(req.adapter, rep);
+    bs_mem::copy_obj(*static_cast<p_d3d8_wire_mode_rep_t *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return BS_FORGE_OK;
+}
+
+template <typename Req, typename Rep>
+constexpr RpcSlot make_slot(RpcHandlerFn fn) noexcept {
+    return {static_cast<uint32_t>(sizeof(Req)), static_cast<uint32_t>(sizeof(Rep)), fn};
+}
+
 constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
     std::array<RpcSlot, P_D3D8_OP_MAX> tbl{};
-    tbl[P_D3D8_OP_PING] = {
-        static_cast<uint32_t>(sizeof(p_d3d8_wire_ping_req_t)),
-        static_cast<uint32_t>(sizeof(p_d3d8_wire_ping_rep_t)), &op_ping,
-    };
+    tbl[P_D3D8_OP_PING] = make_slot<p_d3d8_wire_ping_req_t, p_d3d8_wire_ping_rep_t>(&op_ping);
     tbl[P_D3D8_OP_BATCH_NOOP] = {
         static_cast<uint32_t>(sizeof(p_d3d8_wire_noop_req_t)), 0u, &op_batch_noop,
     };
+    tbl[P_D3D8_OP_GET_CAPS] = make_slot<p_d3d8_wire_caps_req_t, p_d3d8_wire_caps_rep_t>(
+        &op_caps_rr<p_d3d8_wire_caps_req_t, p_d3d8_wire_caps_rep_t, &CapsOracle::get_caps>);
+    tbl[P_D3D8_OP_GET_ADAPTER_ID] =
+        make_slot<p_d3d8_wire_mode_req_t, p_d3d8_wire_adapter_id_rep_t>(&op_adapter_id);
+    tbl[P_D3D8_OP_GET_MODE_COUNT] =
+        make_slot<p_d3d8_wire_mode_req_t, p_d3d8_wire_status_rep_t>(&op_mode_count);
+    tbl[P_D3D8_OP_ENUM_MODE] = make_slot<p_d3d8_wire_mode_req_t, p_d3d8_wire_mode_rep_t>(
+        &op_caps_rr<p_d3d8_wire_mode_req_t, p_d3d8_wire_mode_rep_t, &CapsOracle::enum_mode>);
+    tbl[P_D3D8_OP_GET_CUR_MODE] =
+        make_slot<p_d3d8_wire_mode_req_t, p_d3d8_wire_mode_rep_t>(&op_cur_mode);
+    tbl[P_D3D8_OP_CHECK_DEV_TYPE] = make_slot<p_d3d8_wire_check_req_t, p_d3d8_wire_status_rep_t>(
+        &op_caps_chk<&CapsOracle::check_device_type>);
+    tbl[P_D3D8_OP_CHECK_DEV_FMT] = make_slot<p_d3d8_wire_check_req_t, p_d3d8_wire_status_rep_t>(
+        &op_caps_chk<&CapsOracle::check_device_format>);
+    tbl[P_D3D8_OP_CHECK_DEPTH_MATCH] = make_slot<p_d3d8_wire_check_req_t, p_d3d8_wire_status_rep_t>(
+        &op_caps_chk<&CapsOracle::check_depth_stencil_match>);
+    tbl[P_D3D8_OP_CHECK_MULTISAMPLE] = make_slot<p_d3d8_wire_check_req_t, p_d3d8_wire_status_rep_t>(
+        &op_caps_chk<&CapsOracle::check_multisample>);
     return tbl;
 }
 
@@ -53,7 +131,8 @@ constexpr auto kRpcTable = make_rpc_table();
 } // namespace
 
 RpcRouter::RpcRouter(const RpcDeps &deps) noexcept
-    : svc_{}, lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes), batch_noops_(0u) {
+    : svc_{}, lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes),
+      caps_(deps.caps), devs_(deps.devs), batch_noops_(0u) {
     svc_.size = static_cast<uint32_t>(sizeof(svc_));
     svc_.abi_version = BS_GUEST_RPC_ABI_V1;
     svc_.ctx = this;
