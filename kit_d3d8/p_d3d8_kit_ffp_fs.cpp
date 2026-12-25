@@ -45,18 +45,7 @@ ValueId sample_ffp_stage(FfpFsCtx &c, uint32_t s, ValueId tc) noexcept {
                                         c.b.binop(Op::FMul, c.b.extract_elt(bm, 3u), c.bump_dv)));
         uv = c.b.make_f4(u, v, c.b.extract_elt(uv, 2u), c.b.extract_elt(uv, 3u));
     }
-    ValueId smp = ab_load_smp(c.m, c.b, c.ab, kAbSamplerBase + s);
-    ValueId col;
-    if (st.tex_kind == 1u) {
-        col = c.b.sample_cube(ab_load_texcube(c.m, c.b, c.ab, kAbTexCubeBase + s), smp,
-                              v4_xyz(c.b, uv), ValueId{}, ValueId{});
-    } else if (st.tex_kind == 2u) {
-        col = c.b.sample_3d(ab_load_tex3d(c.m, c.b, c.ab, kAbTex3dBase + s), smp,
-                            v4_xyz(c.b, uv), ValueId{}, ValueId{});
-    } else {
-        col = c.b.sample_2d_ext(ab_load_tex2d(c.m, c.b, c.ab, kAbTex2dBase + s), smp,
-                                v4_xy(c.b, uv), ValueId{}, false, ValueId{}, ValueId{});
-    }
+    ValueId col = sample_stage_tex(c.m, c.b, c.ab, s, uv, st.tex_kind);
     if (c.has_bump && c.has_bump_lum) {
         int32_t lo = static_cast<int32_t>(offsetof(FfpFsUniforms, bump_lum) + s * 16u);
         ValueId bl = emit_buf_load(c.m, c.b, c.fs_u, 2u, c.m.c_i32(lo), c.m.ty_f4(), 16u);
