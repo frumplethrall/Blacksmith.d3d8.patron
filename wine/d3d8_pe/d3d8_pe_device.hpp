@@ -165,6 +165,9 @@ public:
     HRESULT STDMETHODCALLTYPE DeletePatch(UINT h) override;
 
 private:
+    struct ShaderNode;
+    void free_shader_cache() noexcept;
+
     IDirect3D8           *d3d_;
     uint32_t              sdk_version_;
     uint32_t              adapter_;
@@ -181,6 +184,7 @@ private:
     D3DSURFACE_DESC       cur_rt_desc_, cur_ds_desc_;
     D3DPRESENT_PARAMETERS pp_;
     WINBOOL               cursor_visible_;
+    ShaderNode           *sh_head_;
     DisplayHook           display_;
 };
 
