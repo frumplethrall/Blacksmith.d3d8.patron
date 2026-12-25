@@ -99,6 +99,36 @@ static void test_kind4_com_resources(IDirect3DDevice8 *dev) {
     (void)IDirect3DDevice8_GetCurrentTexturePalette(dev, &cur_pal);
 }
 
+static void test_kind5_com_shaders(IDirect3DDevice8 *dev) {
+    static const DWORD kDecl[] = {0x20000000u, 0x40020000u, 0xFFFFFFFFu};
+    static const DWORD kVs[] = {0xFFFE0101u, 0x00000001u, 0xC00F0000u, 0x90E40000u, 0x0000FFFFu};
+    static const DWORD kPs[] = {0xFFFF0101u, 0x00000001u, 0x800F0000u, 0x90E40000u, 0x0000FFFFu};
+    DWORD vsh = 0u, psh = 0u, cur = 0u, sz = 0u;
+    float cin[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    float cout[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    DWORD blob[8];
+    if (IDirect3DDevice8_CreateVertexShader(dev, kDecl, kVs, &vsh, 0u) == D3D_OK && vsh) {
+        (void)IDirect3DDevice8_SetVertexShader(dev, vsh);
+        (void)IDirect3DDevice8_GetVertexShader(dev, &cur);
+        (void)IDirect3DDevice8_SetVertexShaderConstant(dev, 0u, cin, 1u);
+        (void)IDirect3DDevice8_GetVertexShaderConstant(dev, 0u, cout, 1u);
+        sz = (DWORD)sizeof(blob);
+        (void)IDirect3DDevice8_GetVertexShaderDeclaration(dev, vsh, blob, &sz);
+        sz = (DWORD)sizeof(blob);
+        (void)IDirect3DDevice8_GetVertexShaderFunction(dev, vsh, blob, &sz);
+        (void)IDirect3DDevice8_DeleteVertexShader(dev, vsh);
+    }
+    if (IDirect3DDevice8_CreatePixelShader(dev, kPs, &psh) == D3D_OK && psh) {
+        (void)IDirect3DDevice8_SetPixelShader(dev, psh);
+        (void)IDirect3DDevice8_GetPixelShader(dev, &cur);
+        (void)IDirect3DDevice8_SetPixelShaderConstant(dev, 0u, cin, 1u);
+        (void)IDirect3DDevice8_GetPixelShaderConstant(dev, 0u, cout, 1u);
+        sz = (DWORD)sizeof(blob);
+        (void)IDirect3DDevice8_GetPixelShaderFunction(dev, psh, blob, &sz);
+        (void)IDirect3DDevice8_DeletePixelShader(dev, psh);
+    }
+}
+
 static int test_kind3_com_surfaces(IDirect3D8 *d81) {
     D3DCAPS8 caps;
     D3DDISPLAYMODE mode;
@@ -133,6 +163,7 @@ static int test_kind3_com_surfaces(IDirect3D8 *d81) {
         IDirect3DDevice8_GetGammaRamp(dev, &ramp);
         IDirect3DDevice8_SetGammaRamp(dev, 0u, &ramp);
         test_kind4_com_resources(dev);
+        test_kind5_com_shaders(dev);
         (void)IDirect3DDevice8_Reset(dev, &pp);
         IDirect3DDevice8_Release(dev);
     }
