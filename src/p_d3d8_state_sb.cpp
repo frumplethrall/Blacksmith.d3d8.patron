@@ -1,0 +1,89 @@
+/*
+ * d3d8.patron/src/p_d3d8_state_sb.cpp
+ * Table-driven Direct3D 8.0/8.1 State Block recorder, CreateStateBlock,
+ * ApplyStateBlock, CaptureStateBlock, and device state cleanup.
+ */
+#include "p_d3d8_state_priv.hpp"
+#include "p_d3d8_device.hpp"
+#include <utility>
+
+namespace d3d8 {
+namespace {
+
+constexpr uint16_t kPixelRs[] = {
+    7u, 8u, 9u, 10u, 14u, 15u, 16u, 19u, 20u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
+    34u, 35u, 36u, 37u, 38u, 40u, 47u, 52u, 53u, 54u, 55u, 56u, 57u, 58u, 59u, 60u,
+    128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 168u, 171u,
+};
+constexpr uint16_t kVertexRs[] = {
+    22u, 28u, 29u, 35u, 36u, 37u, 38u, 48u, 136u, 137u, 139u, 140u, 141u, 142u, 143u,
+    145u, 146u, 147u, 148u, 151u, 152u, 154u, 155u, 156u, 157u, 158u, 159u, 160u,
+    161u, 162u, 163u, 164u, 166u, 167u, 170u, 172u, 173u,
+};
+constexpr uint8_t kPixelTss[] = {
+    1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 13u, 14u, 15u, 16u, 17u, 18u,
+    19u, 20u, 21u, 22u, 23u, 25u, 26u, 27u, 28u,
+};
+constexpr uint8_t kVertexTss[] = {11u, 24u};
+
+float *sb_xform_ptr(DeviceState &st, uint32_t type) noexcept {
+    if (type == 2u) return st.view;
+    if (type == 3u) return st.proj;
+    if (type >= 16u && type < 24u) return st.tex_m[type - 16u];
+    if (type >= 256u && type < 256u + kWorldMax) return st.world[type - 256u];
+    return nullptr;
+}
+
+void push_xform_snap(StateBlock &sb, uint32_t type, const float m[16]) noexcept {
+    auto rec = bs_mem::make_unique<XformRec>();
+    if (!rec) return;
+    rec->type = type;
+    for (uint32_t i = 0u; i < 16u; ++i) rec->m[i] = m[i];
+    sb.xforms.push_back(std::move(rec));
+}
+
+void populate_sb(StateBlock &sb, const DeviceState &st, uint32_t sbt) noexcept {
+    if (sbt == 1u || sbt == 2u) {
+        for (uint16_t k : kPixelRs) sb.rs.push_back(RsRec{k, st.rs[k]});
+        for (uint32_t s = 0u; s < kMaxStages; ++s)
+            for (uint8_t t : kPixelTss) sb.tss.push_back(TssRec{s, t, st.tss[s][t]});
+    }
+    if (sbt == 1u || sbt == 3u) {
+        for (uint16_t k : kVertexRs) sb.rs.push_back(RsRec{k, st.rs[k]});
+        for (uint32_t s = 0u; s < kMaxStages; ++s)
+            for (uint8_t t : kVertexTss) sb.tss.push_back(TssRec{s, t, st.tss[s][t]});
+        sb.has_mat = 1u;
+        bs_mem::copy_obj(sb.mat, st.mat);
+        for (size_t i = 0u; i < st.lights.size(); ++i) {
+            if (!st.lights[i]) continue;
+            auto ls = bs_mem::make_unique<LightSlot>();
+            if (!ls) continue;
+            bs_mem::copy_obj(*ls, *st.lights[i]);
+            sb.lights.push_back(std::move(ls));
+        }
+    }
+    if (sbt == 1u) {
+        sb.has_vp = 1u;
+        bs_mem::copy_obj(sb.vp, st.vp);
+        sb.has_ib = 1u;
+        sb.ib_h = st.ib_h;
+        sb.base_vtx = st.base_vtx;
+        sb.clip_mask = 0x3Fu;
+        sb.tex_mask = 0xFFu;
+        sb.vb_mask = 0xFFu;
+        for (uint32_t p = 0u; p < kClipMax; ++p)
+            for (uint32_t k = 0u; k < 4u; ++k) sb.clip_planes[p][k] = st.clip_planes[p][k];
+        for (uint32_t s = 0u; s < kMaxStages; ++s) {
+            sb.tex_h[s] = st.tex_h[s];
+            sb.vb_h[s] = st.vb_h[s];
+            sb.vb_stride[s] = st.vb_stride[s];
+            push_xform_snap(sb, 16u + s, st.tex_m[s]);
+        }
+        push_xform_snap(sb, 2u, st.view);
+        push_xform_snap(sb, 3u, st.proj);
+        push_xform_snap(sb, 256u, st.world[0]);
+    }
+}
+
+} // namespace
+} // namespace d3d8
