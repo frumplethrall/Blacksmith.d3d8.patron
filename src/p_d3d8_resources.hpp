@@ -81,6 +81,7 @@ private:
     BufEntry *find_buf(uint32_t dev_h, uint32_t h) noexcept;
     TexEntry *find_tex(uint32_t dev_h, uint32_t h) noexcept;
     PalBank  *find_or_add_pal(uint32_t dev_h, bool create) noexcept;
+    int       upload_tex_locked(TexEntry &tex, const p_d3d8_wire_tex_upload_req_t &req) noexcept;
     int       blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t src_bytes,
                               const p_d3d8_wire_tex_upload_req_t &req, uint32_t dst_pitch) noexcept;
     int       blit_tex_to_tex(bs_tex_id src, bs_tex_id dst,
