@@ -301,4 +301,98 @@ int ShaderMgr::bind_vs(uint32_t dev_h, uint32_t vs_h, uint32_t do_set,
     return P_D3D8_OK;
 }
 
+int ShaderMgr::bind_ps(uint32_t dev_h, uint32_t ps_h, uint32_t do_set,
+                       uint32_t &cur_out) noexcept {
+    cur_out = 0u;
+    if (!impl_ || !devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevShaderBank *b = impl_->ensure_bank(dev_h);
+    if (!b) return P_D3D8_ERR_NOMEM;
+    if (do_set) {
+        if (ps_h != 0u) {
+            bool found = false;
+            for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
+                if (impl_->ps_slots[i].dev_h == dev_h && impl_->ps_slots[i].handle == ps_h) found = true;
+            }
+            if (!found) return P_D3D8_ERR_INVALID;
+        }
+        b->active_ps = ps_h;
+    }
+    cur_out = b->active_ps;
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::ensure_util_libs() noexcept {
+    if (!impl_) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    if (impl_->util_ready) return P_D3D8_OK;
+    for (uint32_t u = 0u; u < kUtilCount; ++u) {
+        AirPair pair;
+        int rc = kit_.compile_util_pair(static_cast<UtilShaderKind>(u), pair);
+        if (rc != P_D3D8_OK) return rc;
+        bs_lib_id vl = submit_air_lib(pair.vs_air);
+        bs_lib_id fl = submit_air_lib(pair.fs_air);
+        if (!BS_LIB_ID_IS_VALID(vl) || !BS_LIB_ID_IS_VALID(fl)) {
+            release_lib(vl);
+            release_lib(fl);
+            return P_D3D8_ERR_INVALID;
+        }
+        impl_->util_libs[u] = {vl, fl};
+    }
+    impl_->util_ready = true;
+    return P_D3D8_OK;
+}
+
+namespace {
+
+uint64_t hash_ffp_key(const FfpKey &k) noexcept {
+    const auto *bytes = reinterpret_cast<const uint8_t *>(&k);
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0u; i < sizeof(FfpKey); ++i) {
+        h ^= static_cast<uint64_t>(bytes[i]);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+bool ffp_key_eq(const FfpKey &a, const FfpKey &b) noexcept {
+    const auto *pa = reinterpret_cast<const uint8_t *>(&a);
+    const auto *pb = reinterpret_cast<const uint8_t *>(&b);
+    for (size_t i = 0u; i < sizeof(FfpKey); ++i) {
+        if (pa[i] != pb[i]) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
+    out = {};
+    if (!impl_) return P_D3D8_ERR_INVALID;
+    uint64_t h = hash_ffp_key(key);
+    {
+        LockGuard g(&lock_);
+        for (size_t i = 0u; i < impl_->ffp_cache.size(); ++i) {
+            if (impl_->ffp_cache[i].key_hash == h && ffp_key_eq(impl_->ffp_cache[i].key, key)) {
+                out = impl_->ffp_cache[i].libs;
+                return P_D3D8_OK;
+            }
+        }
+    }
+    AirPair pair;
+    int rc = kit_.compile_ffp_pair(key, nullptr, pair);
+    if (rc != P_D3D8_OK) return rc;
+    bs_lib_id vl = submit_air_lib(pair.vs_air);
+    bs_lib_id fl = submit_air_lib(pair.fs_air);
+    if (!BS_LIB_ID_IS_VALID(vl) || !BS_LIB_ID_IS_VALID(fl)) {
+        release_lib(vl);
+        release_lib(fl);
+        return P_D3D8_ERR_INVALID;
+    }
+    LockGuard g(&lock_);
+    impl_->ffp_cache.push_back(FfpCacheSlot{h, key, {vl, fl}});
+    out = {vl, fl};
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
