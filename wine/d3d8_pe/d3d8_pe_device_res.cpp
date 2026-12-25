@@ -173,4 +173,99 @@ HRESULT STDMETHODCALLTYPE DeviceObject::CreateImageSurface(UINT w, UINT h, D3DFO
     return make_standalone_surf(this, req, out);
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::CopyRects(IDirect3DSurface8 *src, const RECT *rects,
+                                                  UINT n, IDirect3DSurface8 *dst,
+                                                  const POINT *pts) {
+    if (!src || !dst) return D3DERR_INVALIDCALL;
+    auto *s = static_cast<SurfaceObject *>(src);
+    auto *d = static_cast<SurfaceObject *>(dst);
+    uint32_t count = (rects && n > 0u) ? n : 1u;
+    for (uint32_t i = 0u; i < count; ++i) {
+        p_d3d8_wire_tex_copy_req_t req;
+        req.dev_h = dev_h_;
+        req.src_h = s->handle();
+        req.dst_h = d->handle();
+        req.flags = 0u;
+        req.src_mip = s->mip();
+        req.src_slice = s->slice();
+        req.dst_mip = d->mip();
+        req.dst_slice = d->slice();
+        req.src_x = (rects && n > 0u) ? static_cast<uint32_t>(rects[i].left) : 0u;
+        req.src_y = (rects && n > 0u) ? static_cast<uint32_t>(rects[i].top) : 0u;
+        req.dst_x = pts ? static_cast<uint32_t>(pts[i].x) : req.src_x;
+        req.dst_y = pts ? static_cast<uint32_t>(pts[i].y) : req.src_y;
+        req.width = (rects && n > 0u) ? static_cast<uint32_t>(rects[i].right - rects[i].left) : s->desc().Width;
+        req.height = (rects && n > 0u) ? static_cast<uint32_t>(rects[i].bottom - rects[i].top) : s->desc().Height;
+        p_d3d8_wire_status_rep_t rep{0, 0u};
+        if (!rpc_call(P_D3D8_OP_TEX_COPY_RECTS, req, rep)) return D3DERR_INVALIDCALL;
+        if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    }
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::UpdateTexture(IDirect3DBaseTexture8 *src,
+                                                      IDirect3DBaseTexture8 *dst) {
+    if (!src || !dst || src->GetType() != dst->GetType()) return D3DERR_INVALIDCALL;
+    uint32_t sh = 0u, dh = 0u, slices = 1u;
+    D3DRESOURCETYPE t = src->GetType();
+    if (t == D3DRTYPE_TEXTURE) {
+        sh = static_cast<Texture2DObject *>(src)->handle();
+        dh = static_cast<Texture2DObject *>(dst)->handle();
+    } else if (t == D3DRTYPE_CUBETEXTURE) {
+        sh = static_cast<CubeTextureObject *>(src)->handle();
+        dh = static_cast<CubeTextureObject *>(dst)->handle();
+        slices = 6u;
+    } else if (t == D3DRTYPE_VOLUMETEXTURE) {
+        auto *sv = static_cast<VolumeTextureObject *>(src);
+        sh = sv->handle();
+        dh = static_cast<VolumeTextureObject *>(dst)->handle();
+        slices = sv->depth();
+    } else {
+        return D3DERR_INVALIDCALL;
+    }
+    uint32_t lvls = src->GetLevelCount();
+    uint32_t dl = dst->GetLevelCount();
+    if (dl < lvls) lvls = dl;
+    for (uint32_t l = 0u; l < lvls; ++l) {
+        for (uint32_t sl = 0u; sl < slices; ++sl) {
+            p_d3d8_wire_tex_copy_req_t req{dev_h_, sh, dh, 0u, l, sl, l, sl, 0u, 0u, 0u, 0u, 0u, 0u};
+            p_d3d8_wire_status_rep_t rep{0, 0u};
+            if (!rpc_call(P_D3D8_OP_TEX_COPY_RECTS, req, rep)) return D3DERR_INVALIDCALL;
+            if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+        }
+    }
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetFrontBuffer(IDirect3DSurface8 *dst) {
+    if (!dst) return D3DERR_INVALIDCALL;
+    auto *d = static_cast<SurfaceObject *>(dst);
+    p_d3d8_wire_tex_copy_req_t req{dev_h_, 0u, d->handle(), 0u, 0u, 0u,
+                                   d->mip(), d->slice(), 0u, 0u, 0u, 0u, 0u, 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_TEX_COPY_RECTS, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetRenderTarget(IDirect3DSurface8 *rt,
+                                                        IDirect3DSurface8 *ds) {
+    auto *rts = static_cast<SurfaceObject *>(rt);
+    auto *dss = static_cast<SurfaceObject *>(ds);
+    uint32_t flags = (rts ? 1u : 0u) | 2u;
+    p_d3d8_wire_rt_set_req_t req{dev_h_, rts ? rts->handle() : 0u, dss ? dss->handle() : 0u, flags};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_RT_SET, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    if (rts) {
+        cur_rt_h_ = rts->handle();
+        cur_rt_mip_ = rts->mip();
+        cur_rt_slice_ = rts->slice();
+        cur_rt_desc_ = rts->desc();
+    }
+    ds_overridden_ = true;
+    cur_ds_h_ = dss ? dss->handle() : 0u;
+    if (dss) cur_ds_desc_ = dss->desc();
+    return D3D_OK;
+}
+
 } // namespace d3d8::pe
