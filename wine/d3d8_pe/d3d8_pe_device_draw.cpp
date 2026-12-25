@@ -175,4 +175,69 @@ HRESULT STDMETHODCALLTYPE DeviceObject::ProcessVertices(UINT src, UINT dst, UINT
     return to_hresult(rep.status);
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawRectPatch(UINT h, const float *segs,
+                                                      const D3DRECTPATCH_INFO *info) {
+    p_d3d8_wire_patch_req_t req;
+    req.segs_ptr = segs ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(segs)) : 0ull;
+    req.dev_h = dev_h_;
+    req.handle = h;
+    req.kind = 0u;
+    req.start_vtx = info ? (info->StartVertexOffsetHeight * info->Stride +
+                            info->StartVertexOffsetWidth) : 0u;
+    req.width = info ? info->Width : 0u;
+    req.height = info ? info->Height : 0u;
+    req.stride = info ? info->Stride : 0u;
+    req.basis = info ? static_cast<uint32_t>(info->Basis) : 0u;
+    req.order = info ? static_cast<uint32_t>(info->Order) : 0u;
+    req.has_info = info ? 1u : 0u;
+    req.reserved = 0u;
+    req.pad = 0u;
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    uint32_t pm = segs ? BS_WPB_PTR_MASK_IN(0u) : 0u;
+    if (!rpc_call_ptr(P_D3D8_OP_PATCH_DRAW, req, rep, pm)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawTriPatch(UINT h, const float *segs,
+                                                     const D3DTRIPATCH_INFO *info) {
+    p_d3d8_wire_patch_req_t req;
+    req.segs_ptr = segs ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(segs)) : 0ull;
+    req.dev_h = dev_h_;
+    req.handle = h;
+    req.kind = 1u;
+    req.start_vtx = info ? info->StartVertexOffset : 0u;
+    req.width = info ? info->NumVertices : 0u;
+    req.height = 1u;
+    req.stride = req.width;
+    req.basis = info ? static_cast<uint32_t>(info->Basis) : 0u;
+    req.order = info ? static_cast<uint32_t>(info->Order) : 0u;
+    req.has_info = info ? 1u : 0u;
+    req.reserved = 0u;
+    req.pad = 0u;
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    uint32_t pm = segs ? BS_WPB_PTR_MASK_IN(0u) : 0u;
+    if (!rpc_call_ptr(P_D3D8_OP_PATCH_DRAW, req, rep, pm)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::DeletePatch(UINT h) {
+    p_d3d8_wire_patch_req_t req;
+    req.segs_ptr = 0ull;
+    req.dev_h = dev_h_;
+    req.handle = h;
+    req.kind = 2u;
+    req.start_vtx = 0u;
+    req.width = 0u;
+    req.height = 0u;
+    req.stride = 0u;
+    req.basis = 0u;
+    req.order = 0u;
+    req.has_info = 0u;
+    req.reserved = 0u;
+    req.pad = 0u;
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_PATCH_DRAW, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
 } // namespace d3d8::pe
