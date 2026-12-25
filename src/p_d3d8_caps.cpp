@@ -33,6 +33,44 @@ bool valid_dev_type(uint32_t dev_type) noexcept {
            dev_type == P_D3D8_DEVTYPE_SW;
 }
 
+void copy_cstr(char *dst, size_t cap, const char *src, const char *fallback) noexcept {
+    const char *text = (src && src[0] != '\0') ? src : fallback;
+    size_t i = 0u;
+    while (i + 1u < cap && text[i] != '\0') {
+        dst[i] = text[i];
+        ++i;
+    }
+    if (cap > 0u) dst[i] = '\0';
+}
+
+struct ModePair { uint32_t w, h; };
+constexpr std::array<ModePair, 10> kStdRes = {{
+    {640u, 480u}, {800u, 600u}, {1024u, 768u}, {1280u, 720u}, {1280u, 800u},
+    {1280u, 1024u}, {1440u, 900u}, {1600u, 900u}, {1600u, 1200u}, {1920u, 1080u},
+}};
+constexpr std::array<uint32_t, 2> kModeFmts = {P_D3D8_FMT_X8R8G8B8, P_D3D8_FMT_R5G6B5};
+
+uint32_t build_modes(const bs_display_metrics_t &m, p_d3d8_wire_mode_t *out,
+                     uint32_t cap) noexcept {
+    uint32_t n = 0u;
+    bool has_native = false;
+    for (const auto &r : kStdRes) {
+        if (r.w > m.display_w || r.h > m.display_h) continue;
+        if (r.w == m.display_w && r.h == m.display_h) has_native = true;
+        for (uint32_t fmt : kModeFmts) {
+            if (n < cap) out[n] = {r.w, r.h, m.refresh_hz, fmt};
+            ++n;
+        }
+    }
+    if (!has_native) {
+        for (uint32_t fmt : kModeFmts) {
+            if (n < cap) out[n] = {m.display_w, m.display_h, m.refresh_hz, fmt};
+            ++n;
+        }
+    }
+    return n;
+}
+
 } // namespace
 
 CapsOracle::CapsOracle(const CapsDeps &deps) noexcept
@@ -77,6 +115,68 @@ int CapsOracle::get_caps(const p_d3d8_wire_caps_req_t &req,
     out.max_vol_ext = max_tex_dim_3d();
     out.ps_version = dx81 ? P_D3D8_PS_1_4_TOKEN : P_D3D8_PS_1_3_TOKEN;
     out.max_ps_value = dx81 ? 8.0f : 1.0f;
+    return P_D3D8_OK;
+}
+
+int CapsOracle::get_adapter_id(uint32_t adapter,
+                               p_d3d8_wire_adapter_id_rep_t &out) const noexcept {
+    bs_mem::zero_obj(out);
+    if (adapter != 0u) {
+        out.status = P_D3D8_ERR_INVALID;
+        return P_D3D8_ERR_INVALID;
+    }
+    const bs_temper_win_gpu_t *g = temper_ ? &temper_->win_gpu : nullptr;
+    copy_cstr(out.driver, sizeof(out.driver), "d3d8.dll", "d3d8.dll");
+    copy_cstr(out.description, sizeof(out.description),
+              g ? g->gpu_name : nullptr, "Blacksmith Metal 4 D3D8");
+    uint64_t hi = g ? static_cast<uint64_t>(g->win_driver_ver_hi) : 0x0006000Eu;
+    uint64_t lo = g ? static_cast<uint64_t>(g->win_driver_ver_lo) : 0x000A0300u;
+    out.driver_version = (hi << 32) | lo;
+    out.vendor_id = (g && g->vendor_id) ? g->vendor_id : 0x10DEu;
+    out.device_id = (g && g->device_id) ? g->device_id : 0x2F04u;
+    out.subsys_id = (g && g->subsys_id) ? g->subsys_id : 0x2F0410DEu;
+    out.revision = (g && g->revision) ? g->revision : 0xA1u;
+    out.whql_level = 1u;
+    out.dev_guid[0] = 0xD3u;
+    out.dev_guid[1] = 0xD8u;
+    out.dev_guid[2] = static_cast<uint8_t>(out.vendor_id & 0xFFu);
+    out.dev_guid[3] = static_cast<uint8_t>(out.device_id & 0xFFu);
+    out.status = P_D3D8_OK;
+    return P_D3D8_OK;
+}
+
+uint32_t CapsOracle::mode_count(uint32_t adapter) const noexcept {
+    if (adapter != 0u) return 0u;
+    return build_modes(query_metrics(), nullptr, 0u);
+}
+
+int CapsOracle::enum_mode(const p_d3d8_wire_mode_req_t &req,
+                          p_d3d8_wire_mode_rep_t &out) const noexcept {
+    bs_mem::zero_obj(out);
+    if (req.adapter != 0u) {
+        out.status = P_D3D8_ERR_INVALID;
+        return P_D3D8_ERR_INVALID;
+    }
+    p_d3d8_wire_mode_t modes[32];
+    uint32_t count = build_modes(query_metrics(), modes, 32u);
+    if (req.mode_idx >= count) {
+        out.status = P_D3D8_ERR_INVALID;
+        return P_D3D8_ERR_INVALID;
+    }
+    out.mode = modes[req.mode_idx];
+    out.status = P_D3D8_OK;
+    return P_D3D8_OK;
+}
+
+int CapsOracle::current_mode(uint32_t adapter, p_d3d8_wire_mode_rep_t &out) const noexcept {
+    bs_mem::zero_obj(out);
+    if (adapter != 0u) {
+        out.status = P_D3D8_ERR_INVALID;
+        return P_D3D8_ERR_INVALID;
+    }
+    bs_display_metrics_t m = query_metrics();
+    out.mode = {m.display_w, m.display_h, m.refresh_hz, P_D3D8_FMT_X8R8G8B8};
+    out.status = P_D3D8_OK;
     return P_D3D8_OK;
 }
 
