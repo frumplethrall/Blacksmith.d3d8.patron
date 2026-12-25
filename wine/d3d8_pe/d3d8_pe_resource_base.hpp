@@ -15,7 +15,7 @@ namespace d3d8::pe {
 class PrivateDataStore final {
 public:
     PrivateDataStore() noexcept : head_(nullptr) {}
-    ~PrivateDataStore() noexcept { clear(); }
+    ~PrivateDataStore() noexcept = default;
     PrivateDataStore(const PrivateDataStore &) = delete;
     PrivateDataStore &operator=(const PrivateDataStore &) = delete;
 
@@ -44,13 +44,22 @@ void     pe_destroy_tex_rpc(uint32_t dev_h, uint32_t tex_h) noexcept;
 template <typename Iface, typename Derived>
 class ResourceObject : public ComObject<Iface, Derived> {
 protected:
-    ResourceObject(IDirect3DDevice8 *dev, uint32_t dev_h, uint32_t res_h,
-                   D3DRESOURCETYPE type) noexcept
-        : dev_(dev), dev_h_(dev_h), res_h_(res_h), type_(type), priority_(0u), priv_() {
+    ResourceObject() noexcept
+        : dev_(nullptr), dev_h_(0u), res_h_(0u), type_(D3DRTYPE_SURFACE), priority_(0u), priv_() {}
+    ~ResourceObject() noexcept = default;
+
+    void init_resource(IDirect3DDevice8 *dev, uint32_t dev_h, uint32_t res_h,
+                       D3DRESOURCETYPE type) noexcept {
+        dev_ = dev;
+        dev_h_ = dev_h;
+        res_h_ = res_h;
+        type_ = type;
         if (dev_) dev_->AddRef();
     }
-    ~ResourceObject() noexcept {
+    void release_resource() noexcept {
+        priv_.clear();
         if (dev_) dev_->Release();
+        dev_ = nullptr;
     }
 
 public:
