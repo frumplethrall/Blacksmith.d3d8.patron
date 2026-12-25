@@ -146,7 +146,6 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     if (prim_type < 1u || prim_type > 6u || !d.state || !d.shaders) return false;
     PassTargets t{};
     if (!im.resolve_targets(d, ctx.dev_h, t)) return false;
-    if (!ensure_pass_open(d, im, ctx, t)) return false;
     uint32_t th[kMaxStages]{};
     d.state->get_bound_textures(ctx.dev_h, th);
     TexInfo texs[kMaxStages]{};
@@ -171,6 +170,7 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     bs_pso_id pid = im.get_pso(d, pk, sh.vs_entry, sh.fs_entry);
     bs_ds_id dsid = im.get_ds(d, ds.ds_desc);
     if (!BS_PSO_ID_IS_VALID(pid) || !BS_DS_ID_IS_VALID(dsid)) return false;
+    if (!ensure_pass_open(d, im, ctx, t)) return false;
     bs_core_cmd_set_pso_ids_t pso_cmd{pid, bs_pso_id{}, 0u, 0u, 0u};
     bs_core_cmd_set_ds_ids_t ds_cmd{dsid, ds.stencil_ref, 0u, 0u, 0u};
     d.frame_svc->vt->enc_set_pso(ctx.enc, &pso_cmd);
