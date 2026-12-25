@@ -168,4 +168,84 @@ void vs_mat(VsState &s, const VsInst &in) noexcept {
     vs_write_dst(s, in.dst, out);
 }
 
+struct VsOpEntry {
+    uint16_t op;
+    uint8_t  has_dst;
+    uint8_t  num_src;
+    VsOpFn   fn;
+};
+
+constexpr std::array<VsOpEntry, 26> kVsOps = {{
+    {0u, 0u, 0u, &vs_nop}, {1u, 1u, 1u, &vs_mov}, {2u, 1u, 2u, &vs_bin<Op::FAdd>},
+    {3u, 1u, 2u, &vs_bin<Op::FSub>}, {4u, 1u, 3u, &vs_mad}, {5u, 1u, 2u, &vs_bin<Op::FMul>},
+    {6u, 1u, 1u, &vs_rcp}, {7u, 1u, 1u, &vs_rsq}, {8u, 1u, 2u, &vs_dot<3u>},
+    {9u, 1u, 2u, &vs_dot<4u>}, {10u, 1u, 2u, &vs_min}, {11u, 1u, 2u, &vs_max},
+    {12u, 1u, 2u, &vs_cmp<FCmpPred::OLt>}, {13u, 1u, 2u, &vs_cmp<FCmpPred::OGe>},
+    {14u, 1u, 1u, &vs_exp}, {15u, 1u, 1u, &vs_log}, {16u, 1u, 1u, &vs_lit},
+    {17u, 1u, 2u, &vs_dst}, {19u, 1u, 1u, &vs_frc}, {20u, 1u, 2u, &vs_mat<4u, 4u>},
+    {21u, 1u, 2u, &vs_mat<4u, 3u>}, {22u, 1u, 2u, &vs_mat<3u, 4u>},
+    {23u, 1u, 2u, &vs_mat<3u, 3u>}, {24u, 1u, 2u, &vs_mat<3u, 2u>},
+    {78u, 1u, 1u, &vs_exp}, {79u, 1u, 1u, &vs_log},
+}};
+
+const VsOpEntry *find_vs_op(uint32_t op) noexcept {
+    for (const auto &e : kVsOps) {
+        if (e.op == op) return &e;
+    }
+    return nullptr;
+}
+
+bool run_vs_stream(VsState &s, const uint32_t *func, uint32_t dwords) noexcept {
+    uint32_t i = 1u;
+    while (i < dwords) {
+        uint32_t tok = func[i++];
+        uint32_t op = tok & 0xFFFFu;
+        if (op == 0xFFFFu) return true;
+        if (op == 0xFFFEu) {
+            uint32_t skip = (tok >> 16) & 0x7FFFu;
+            if (skip > dwords - i) return false;
+            i += skip;
+            continue;
+        }
+        const VsOpEntry *e = find_vs_op(op);
+        if (!e || static_cast<uint32_t>(e->has_dst + e->num_src) > dwords - i) return false;
+        VsInst in{0u, {0u, 0u, 0u}};
+        if (e->has_dst) in.dst = func[i++];
+        for (uint32_t k = 0u; k < e->num_src; ++k) in.src[k] = func[i++];
+        e->fn(s, in);
+    }
+    return false;
+}
+
+bool build_vs11_mod(const VtxDeclLayout &decl, const uint32_t *func, uint32_t dwords,
+                    uint32_t clip_mask, Module &m) noexcept {
+    if (!func || dwords < 2u || (func[0] & 0xFFFF0000u) != 0xFFFE0000u) return false;
+    uint32_t ver = func[0] & 0xFFFFu;
+    if (ver != 0x0100u && ver != 0x0101u) return false;
+    bs_mem::Vec<OutputMeta> outs;
+    TypeId ret_ty = make_vs_out_schema(m, clip_mask, false, outs);
+    TypeId i8p = m.ty_ptr(m.ty_i8(), 2u);
+    FuncId fn = m.add_entry("d3d8_vs11_main", Stage::Vertex, ret_ty,
+                            {m.ty_i32(), i8p}, {pm_vid(), pm_argbuf(kDrawArgBufSlot)}, outs);
+    Builder b(m, fn);
+    ValueId vid = b.param(0u), ab = b.param(1u);
+    ValueId vs_u = ab_load_buf(m, b, ab, kAbVsUniforms, 2u);
+    ValueId c_ptr = ab_load_buf(m, b, ab, kAbVsConsts, 2u);
+    ValueId z4 = m.c_f4(0.0f, 0.0f, 0.0f, 0.0f), w4 = m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
+    VsState st{m, b, c_ptr, {}, {}, z4, w4, m.c_f4(1.0f, 1.0f, 1.0f, 1.0f),
+               m.c_f4(1.0f, 1.0f, 1.0f, 1.0f), {m.c_f4(1.0f, 1.0f, 1.0f, 1.0f), z4}, {}};
+    for (uint32_t i = 0u; i < 12u; ++i) st.r[i] = z4;
+    for (uint32_t i = 0u; i < 8u; ++i) st.o_t[i] = z4;
+    for (uint32_t i = 0u; i < 16u; ++i) st.v[i] = emit_pull_vtx_attr(m, b, ab, vs_u, vid, decl.attrs[i]);
+    if (!run_vs_stream(st, func, dwords)) return false;
+    ValueId out = b.insert_val(m.c_undef(ret_ty), st.o_pos, 0u);
+    out = b.insert_val(out, sat_v4(m, b, st.o_d[0]), 1u);
+    out = b.insert_val(out, sat_v4(m, b, st.o_d[1]), 2u);
+    out = b.insert_val(out, sat_s(m, b, b.extract_elt(st.o_fog, 0u)), 3u);
+    for (uint32_t t = 0u; t < 8u; ++t) out = b.insert_val(out, st.o_t[t], 4u + t);
+    if (clip_mask != 0u) out = b.insert_val(out, emit_clip_dists(m, b, vs_u, st.o_pos, clip_mask), 12u);
+    b.ret(out);
+    return true;
+}
+
 } // namespace d3d8::kit
