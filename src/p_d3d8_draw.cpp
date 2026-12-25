@@ -73,6 +73,74 @@ bool ensure_pass_open(const DrawDeps &d, DrawEngine::Impl &im,
     return true;
 }
 
+struct ArgBindIn {
+    const ResolvedDrawState &ds;
+    const ResolvedShaders   &sh;
+    const TexInfo           *texs;
+    const DrawOverride      &ov;
+};
+
+bool bind_argbuf_45(const DrawDeps &d, DrawEngine::Impl &im,
+                    DevDrawCtx &ctx, const ArgBindIn &in) noexcept {
+    bs_buf_id vsu_b{}, vsc_b{}, fsu_b{}, fsc_b{}, pal_b{};
+    uint32_t vsu_o = 0u, vsc_o = 0u, fsu_o = 0u, fsc_o = 0u, pal_o = 0u;
+    if (!im.tongs_upload(d, &in.ds.vs_u, sizeof(in.ds.vs_u), vsu_b, vsu_o)) return false;
+    if (!im.tongs_upload(d, in.sh.vs_c, sizeof(in.sh.vs_c), vsc_b, vsc_o)) return false;
+    if (!im.tongs_upload(d, &in.ds.fs_u, sizeof(in.ds.fs_u), fsu_b, fsu_o)) return false;
+    if (!im.tongs_upload(d, in.sh.ps_c, sizeof(in.sh.ps_c), fsc_b, fsc_o)) return false;
+    if (in.ds.palette_count > 0u && d.state) {
+        bs_mem::Vec<float> pal;
+        pal.resize(static_cast<size_t>(in.ds.palette_count) * 16u);
+        if (pal.size() >= static_cast<size_t>(in.ds.palette_count) * 16u) {
+            uint32_t n = d.state->copy_world_palette(ctx.dev_h, pal.data(), in.ds.palette_count);
+            if (n > 0u) im.tongs_upload(d, pal.data(), n * 64u, pal_b, pal_o);
+        }
+    }
+    uint32_t arg_off = 0u, ridx = 0u, epoch = 0u;
+    if (im.bind_vt.stream_alloc(im.tongs_stream, kArgBufBytes, &arg_off, &ridx, &epoch) != 0)
+        return false;
+    bs_tongs_entry_t e[kAbTotalSlots]{};
+    for (uint32_t i = 0u; i < kAbTotalSlots; ++i) e[i].byte_offset = arg_off + i * 8u;
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        const TexInfo &ti = in.texs[s];
+        bool ok = BS_TEX_ID_IS_VALID(ti.id);
+        e[kAbTex2dBase + s].kind = BS_TONGS_KIND_TEXTURE;
+        e[kAbTex2dBase + s].handle_raw = (ok && ti.kind == P_D3D8_TEX_KIND_2D)
+            ? ti.id.raw : im.white_tex_2d.raw;
+        e[kAbTexCubeBase + s].kind = BS_TONGS_KIND_TEXTURE;
+        e[kAbTexCubeBase + s].handle_raw = (ok && ti.kind == P_D3D8_TEX_KIND_CUBE) ? ti.id.raw : 0ull;
+        e[kAbTex3dBase + s].kind = BS_TONGS_KIND_TEXTURE;
+        e[kAbTex3dBase + s].handle_raw = (ok && ti.kind == P_D3D8_TEX_KIND_VOLUME) ? ti.id.raw : 0ull;
+        e[kAbSamplerBase + s].kind = BS_TONGS_KIND_SAMPLER;
+        e[kAbSamplerBase + s].handle_raw = im.get_smp(d, in.ds.samplers[s]).raw;
+        e[kAbVtxStreamBase + s].kind = BS_TONGS_KIND_BUFFER;
+        if (s == 0u && BS_BUF_ID_IS_VALID(in.ov.vtx0_buf)) {
+            e[kAbVtxStreamBase].handle_raw = in.ov.vtx0_buf.raw;
+            e[kAbVtxStreamBase].extra_u64 = in.ov.vtx0_off;
+        } else if (in.ds.vb_h[s] != 0u && d.res) {
+            e[kAbVtxStreamBase + s].handle_raw = d.res->lookup_buf(ctx.dev_h, in.ds.vb_h[s]).raw;
+        }
+    }
+    e[kAbVsUniforms].kind = BS_TONGS_KIND_BUFFER;
+    e[kAbVsUniforms].handle_raw = vsu_b.raw;
+    e[kAbVsUniforms].extra_u64 = vsu_o;
+    e[kAbVsConsts].kind = BS_TONGS_KIND_BUFFER;
+    e[kAbVsConsts].handle_raw = vsc_b.raw;
+    e[kAbVsConsts].extra_u64 = vsc_o;
+    e[kAbVsPalette].kind = BS_TONGS_KIND_BUFFER;
+    e[kAbVsPalette].handle_raw = pal_b.raw;
+    e[kAbVsPalette].extra_u64 = pal_o;
+    e[kAbFsUniforms].kind = BS_TONGS_KIND_BUFFER;
+    e[kAbFsUniforms].handle_raw = fsu_b.raw;
+    e[kAbFsUniforms].extra_u64 = fsu_o;
+    e[kAbFsConsts].kind = BS_TONGS_KIND_BUFFER;
+    e[kAbFsConsts].handle_raw = fsc_b.raw;
+    e[kAbFsConsts].extra_u64 = fsc_o;
+    bs_buf_id hb = im.bind_vt.heap_buf(im.tongs);
+    if (im.bind_vt.write_batch(im.tongs, hb, e, kAbTotalSlots) != 0) return false;
+    return im.bind_vt.table_bind(im.tongs, ctx.enc, kDrawArgBufSlot, hb, arg_off) == 0;
+}
+
 } // namespace
 
 void DrawEngine::Impl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
