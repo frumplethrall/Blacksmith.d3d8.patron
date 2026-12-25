@@ -4,71 +4,10 @@
  * forge.shader.v1, custom vs_1_1 / ps_1_x tables (odd VS handles), constant
  * banks, binding, and cached utility / FFP AIR pairs.
  */
-#include "p_d3d8_shaders.hpp"
+#include "p_d3d8_shaders_priv.hpp"
 #include "p_d3d8_device.hpp"
 
 namespace d3d8 {
-
-struct VsSlot {
-    uint32_t      dev_h, handle;
-    VtxDeclLayout decl;
-    bs_lib_id     lib{};
-    bool          has_func;
-};
-
-struct PsSlot {
-    uint32_t             dev_h, handle;
-    bs_lib_id            lib{};
-    bs_mem::Vec<uint32_t> code;
-};
-
-struct DevShaderBank {
-    uint32_t dev_h, active_vs, active_ps;
-    float    vs_c[kMaxVsConsts * 4u];
-    float    ps_c[kMaxPsConsts * 4u];
-};
-
-struct FfpCacheSlot {
-    uint64_t key_hash;
-    FfpKey   key;
-    LibPair  libs;
-};
-
-struct ShaderMgr::Impl {
-    bs_mem::Vec<bs_mem::Unique<VsSlot>>        vs_slots;
-    bs_mem::Vec<bs_mem::Unique<PsSlot>>        ps_slots;
-    bs_mem::Vec<bs_mem::Unique<DevShaderBank>> banks;
-    bs_mem::Vec<bs_mem::Unique<FfpCacheSlot>>  ffp_cache;
-    LibPair                                    util_libs[kUtilCount]{};
-    uint32_t                                   next_vs = 0u;
-    uint32_t                                   next_ps = 0u;
-    bool                                       util_ready = false;
-
-    template <typename T>
-    static void erase_at(bs_mem::Vec<bs_mem::Unique<T>> &v, size_t idx) noexcept {
-        if (idx + 1u < v.size()) v[idx] = static_cast<bs_mem::Unique<T> &&>(v[v.size() - 1u]);
-        v.pop_back();
-    }
-
-    DevShaderBank *find_bank(uint32_t dev_h) noexcept {
-        for (size_t i = 0u; i < banks.size(); ++i) {
-            if (banks[i] && banks[i]->dev_h == dev_h) return banks[i].get();
-        }
-        return nullptr;
-    }
-
-    DevShaderBank *ensure_bank(uint32_t dev_h) noexcept {
-        if (DevShaderBank *b = find_bank(dev_h)) return b;
-        auto fresh = bs_mem::make_unique<DevShaderBank>();
-        if (!fresh) return nullptr;
-        bs_mem::zero_obj(*fresh);
-        fresh->dev_h = dev_h;
-        DevShaderBank *ptr = fresh.get();
-        size_t prev = banks.size();
-        banks.push_back(static_cast<bs_mem::Unique<DevShaderBank> &&>(fresh));
-        return banks.size() > prev ? ptr : nullptr;
-    }
-};
 
 ShaderMgr::ShaderMgr(const ShaderDeps &deps) noexcept
     : shader_(deps.shader), sync_(deps.sync), devs_(deps.devs),
