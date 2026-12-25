@@ -17,10 +17,31 @@ struct VsSlot {
     bool          has_func;
 };
 
+struct PsTailKey {
+    uint8_t alpha_test_en, alpha_func, fog_en, flat_shade;
+    uint8_t tex_kind[6];
+    uint8_t pad[2];
+
+    bool eq(const PsTailKey &o) const noexcept {
+        if (alpha_test_en != o.alpha_test_en || alpha_func != o.alpha_func ||
+            fog_en != o.fog_en || flat_shade != o.flat_shade) return false;
+        for (uint32_t s = 0u; s < 6u; ++s) {
+            if (tex_kind[s] != o.tex_kind[s]) return false;
+        }
+        return true;
+    }
+};
+
+struct PsVariant {
+    PsTailKey key{};
+    bs_lib_id lib{};
+};
+
 struct PsSlot {
-    uint32_t              dev_h, handle;
-    bs_lib_id             lib{};
-    bs_mem::Vec<uint32_t> code;
+    uint32_t                              dev_h, handle;
+    bs_lib_id                             lib{};
+    bs_mem::Vec<uint32_t>                 code;
+    bs_mem::Vec<bs_mem::Unique<PsVariant>> variants;
 };
 
 struct DevShaderBank {
@@ -54,6 +75,14 @@ struct ShaderMgr::Impl {
     DevShaderBank *find_bank(uint32_t dev_h) noexcept {
         for (size_t i = 0u; i < banks.size(); ++i) {
             if (banks[i] && banks[i]->dev_h == dev_h) return banks[i].get();
+        }
+        return nullptr;
+    }
+
+    PsSlot *find_ps_slot(uint32_t dev_h, uint32_t ps_h) noexcept {
+        for (size_t i = 0u; i < ps_slots.size(); ++i) {
+            PsSlot *s = ps_slots[i].get();
+            if (s && s->dev_h == dev_h && s->handle == ps_h) return s;
         }
         return nullptr;
     }

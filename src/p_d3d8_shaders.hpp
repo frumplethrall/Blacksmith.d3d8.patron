@@ -80,6 +80,7 @@ private:
     uint64_t  retire_serial() const noexcept;
     bs_lib_id submit_air_lib(const bs_mem::Vec<uint8_t> &air) const noexcept;
     void      release_lib(bs_lib_id &lid) const noexcept;
+    void      release_ps_slot_libs(size_t idx) const noexcept;
 
     const bs_forge_shader_service_v1_t *shader_;
     const bs_forge_sync_service_v1_t   *sync_;

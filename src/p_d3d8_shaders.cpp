@@ -16,7 +16,7 @@ ShaderMgr::ShaderMgr(const ShaderDeps &deps) noexcept
 ShaderMgr::~ShaderMgr() noexcept {
     if (!impl_) return;
     for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) release_lib(impl_->vs_slots[i]->lib);
-    for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) release_lib(impl_->ps_slots[i]->lib);
+    for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) release_ps_slot_libs(i);
     for (size_t i = 0u; i < impl_->ffp_cache.size(); ++i) {
         release_lib(impl_->ffp_cache[i]->libs.vs_lib);
         release_lib(impl_->ffp_cache[i]->libs.fs_lib);
@@ -51,6 +51,15 @@ void ShaderMgr::release_lib(bs_lib_id &lid) const noexcept {
         shader_->vt->destroy_lib(shader_->shader, lid, retire_serial());
     }
     lid = {};
+}
+
+void ShaderMgr::release_ps_slot_libs(size_t idx) const noexcept {
+    PsSlot *s = impl_->ps_slots[idx].get();
+    if (!s) return;
+    release_lib(s->lib);
+    for (size_t j = 0u; j < s->variants.size(); ++j) {
+        if (s->variants[j]) release_lib(s->variants[j]->lib);
+    }
 }
 
 int ShaderMgr::create_vs(const p_d3d8_wire_vs_create_req_t &req,
@@ -163,7 +172,7 @@ int ShaderMgr::destroy_ps(uint32_t dev_h, uint32_t ps_h) noexcept {
     LockGuard g(&lock_);
     for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
         if (impl_->ps_slots[i]->dev_h == dev_h && impl_->ps_slots[i]->handle == ps_h) {
-            release_lib(impl_->ps_slots[i]->lib);
+            release_ps_slot_libs(i);
             Impl::erase_at(impl_->ps_slots, i);
             if (DevShaderBank *b = impl_->find_bank(dev_h); b && b->active_ps == ps_h) {
                 b->active_ps = 0u;
@@ -414,7 +423,7 @@ void ShaderMgr::destroy_device_shaders(uint32_t dev_h) noexcept {
     }
     for (size_t i = impl_->ps_slots.size(); i > 0u; --i) {
         if (impl_->ps_slots[i - 1u]->dev_h == dev_h) {
-            release_lib(impl_->ps_slots[i - 1u]->lib);
+            release_ps_slot_libs(i - 1u);
             Impl::erase_at(impl_->ps_slots, i - 1u);
         }
     }
