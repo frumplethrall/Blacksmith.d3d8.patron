@@ -162,4 +162,87 @@ void capture_sb(StateBlock &sb, const DeviceState &st) noexcept {
 }
 
 } // namespace
+
+int StateMgr::state_block_cmd(const p_d3d8_wire_rs_req_t &req, uint32_t &out_val) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    switch (req.state) {
+    case 0u: {
+        if (st->recording_sb != 0u) return P_D3D8_ERR_INVALID;
+        auto sb = bs_mem::make_unique<StateBlock>();
+        if (!sb) return P_D3D8_ERR_NOMEM;
+        sb->token = impl_->next_sb++;
+        sb->dev_h = req.dev_h;
+        st->recording_sb = sb->token;
+        out_val = sb->token;
+        impl_->sbs.push_back(std::move(sb));
+        return P_D3D8_OK;
+    }
+    case 1u:
+        if (st->recording_sb == 0u) return P_D3D8_ERR_INVALID;
+        out_val = st->recording_sb;
+        st->recording_sb = 0u;
+        return P_D3D8_OK;
+    case 2u: {
+        if (req.value < 1u || req.value > 3u || st->recording_sb != 0u) return P_D3D8_ERR_INVALID;
+        auto sb = bs_mem::make_unique<StateBlock>();
+        if (!sb) return P_D3D8_ERR_NOMEM;
+        sb->token = impl_->next_sb++;
+        sb->dev_h = req.dev_h;
+        populate_sb(*sb, *st, req.value);
+        out_val = sb->token;
+        impl_->sbs.push_back(std::move(sb));
+        return P_D3D8_OK;
+    }
+    case 3u: {
+        StateBlock *sb = impl_->find_sb(req.dev_h, req.value);
+        if (!sb || st->recording_sb != 0u) return P_D3D8_ERR_INVALID;
+        apply_sb(*sb, *st);
+        return P_D3D8_OK;
+    }
+    case 4u: {
+        StateBlock *sb = impl_->find_sb(req.dev_h, req.value);
+        if (!sb || st->recording_sb != 0u) return P_D3D8_ERR_INVALID;
+        capture_sb(*sb, *st);
+        return P_D3D8_OK;
+    }
+    case 5u:
+        if (st->recording_sb == req.value) return P_D3D8_ERR_INVALID;
+        for (size_t i = 0u; i < impl_->sbs.size(); ++i) {
+            if (impl_->sbs[i] && impl_->sbs[i]->dev_h == req.dev_h && impl_->sbs[i]->token == req.value) {
+                impl_->sbs[i].reset();
+                return P_D3D8_OK;
+            }
+        }
+        return P_D3D8_ERR_INVALID;
+    default:
+        return P_D3D8_ERR_INVALID;
+    }
+}
+
+int StateMgr::validate_device(uint32_t dev_h, uint32_t &passes_out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    passes_out = 1u;
+    return P_D3D8_OK;
+}
+
+void StateMgr::get_bound_textures(uint32_t dev_h, uint32_t out_tex[kMaxStages]) noexcept {
+    LockGuard g(&lock_);
+    const DeviceState *st = impl_->find_dev(dev_h);
+    for (uint32_t s = 0u; s < kMaxStages; ++s) out_tex[s] = st ? st->tex_h[s] : 0u;
+}
+
+void StateMgr::destroy_device_state(uint32_t dev_h) noexcept {
+    LockGuard g(&lock_);
+    for (size_t i = 0u; i < impl_->sbs.size(); ++i) {
+        if (impl_->sbs[i] && impl_->sbs[i]->dev_h == dev_h) impl_->sbs[i].reset();
+    }
+    for (size_t i = 0u; i < impl_->devs.size(); ++i) {
+        if (impl_->devs[i] && impl_->devs[i]->dev_h == dev_h) impl_->devs[i].reset();
+    }
+}
+
 } // namespace d3d8
