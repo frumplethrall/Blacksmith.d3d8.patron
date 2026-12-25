@@ -159,5 +159,80 @@ void pack_vp_raster(const DeviceState &st, uint32_t rt_w, uint32_t rt_h,
     out.raster.depth_bias = -static_cast<float>(st.rs[47]) * 0.0001f;
 }
 
+uint32_t pack_ffp_lights(const DeviceState &st, FfpVsUniforms &u) noexcept {
+    uint32_t mask = 0u;
+    uint32_t slot = 0u;
+    for (size_t i = 0u; i < st.lights.size() && slot < kMaxLights; ++i) {
+        if (!st.lights[i] || !st.lights[i]->enabled || !st.lights[i]->defined) continue;
+        const p_d3d8_wire_light_t &src = st.lights[i]->desc;
+        FfpLight &dst = u.lights[slot];
+        for (uint32_t k = 0u; k < 4u; ++k) {
+            dst.diffuse[k] = src.diffuse[k];
+            dst.specular[k] = src.specular[k];
+            dst.ambient[k] = src.ambient[k];
+        }
+        float p_in[4] = {src.pos[0], src.pos[1], src.pos[2], 1.0f};
+        float d_in[4] = {src.dir[0], src.dir[1], src.dir[2], 0.0f};
+        vec4_mul_mat4(p_in, st.view, dst.pos_type);
+        vec4_mul_mat4(d_in, st.view, dst.dir_range);
+        dst.pos_type[3] = static_cast<float>(src.type);
+        dst.dir_range[3] = src.range;
+        dst.atten_falloff[0] = src.atten0;
+        dst.atten_falloff[1] = src.atten1;
+        dst.atten_falloff[2] = src.atten2;
+        dst.atten_falloff[3] = src.falloff;
+        dst.spot_angles[0] = fast_cos(src.theta * 0.5f);
+        dst.spot_angles[1] = fast_cos(src.phi * 0.5f);
+        mask |= (1u << slot);
+        ++slot;
+    }
+    return mask;
+}
+
+bool tss_uses_tex(const uint32_t t[kTssMax]) noexcept {
+    uint32_t co = t[1];
+    uint32_t ao = t[4];
+    return (t[2] & 0xFu) == 2u || (t[3] & 0xFu) == 2u || (t[26] & 0xFu) == 2u ||
+           (t[5] & 0xFu) == 2u || (t[6] & 0xFu) == 2u || (t[27] & 0xFu) == 2u ||
+           co == 13u || co == 15u || co == 22u || co == 23u || ao == 13u || ao == 15u;
+}
+
+uint8_t pack_ffp_stages(const DeviceState &st, const uint8_t tex_kinds[kMaxStages],
+                        FfpKey &key, FfpFsUniforms &fs_u) noexcept {
+    uint8_t count = 0u;
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        const uint32_t *t = st.tss[s];
+        FfpStageKey &sk = key.stages[s];
+        uint32_t co = t[1];
+        if (co <= 1u || (st.tex_h[s] == 0u && tss_uses_tex(t))) {
+            sk.color_op = 1u;
+            break;
+        }
+        sk.color_op = static_cast<uint8_t>(co);
+        sk.color_arg1 = static_cast<uint8_t>(t[2]);
+        sk.color_arg2 = static_cast<uint8_t>(t[3]);
+        sk.color_arg0 = static_cast<uint8_t>(t[26]);
+        sk.alpha_op = static_cast<uint8_t>(t[4]);
+        sk.alpha_arg1 = static_cast<uint8_t>(t[5]);
+        sk.alpha_arg2 = static_cast<uint8_t>(t[6]);
+        sk.alpha_arg0 = static_cast<uint8_t>(t[27]);
+        sk.tex_kind = tex_kinds[s];
+        sk.tex_coord_idx = static_cast<uint8_t>(t[11] & 7u);
+        sk.texgen_mode = static_cast<uint8_t>((t[11] >> 16u) & 3u);
+        uint8_t xf = static_cast<uint8_t>(t[24] & 7u);
+        if ((t[24] & 256u) != 0u) xf |= 0x80u;
+        sk.tex_xform_flags = xf;
+        sk.result_to_temp = ((t[28] & 0xFu) == 5u) ? 1u : 0u;
+        fs_u.bump_mat[s][0] = u32_f32(t[7]);
+        fs_u.bump_mat[s][1] = u32_f32(t[8]);
+        fs_u.bump_mat[s][2] = u32_f32(t[9]);
+        fs_u.bump_mat[s][3] = u32_f32(t[10]);
+        fs_u.bump_lum[s][0] = u32_f32(t[22]);
+        fs_u.bump_lum[s][1] = u32_f32(t[23]);
+        ++count;
+    }
+    return count;
+}
+
 } // namespace
 } // namespace d3d8
