@@ -180,5 +180,80 @@ inline ValueId ab_load_smp(Module &m, Builder &b, ValueId ab, uint32_t id) noexc
                          m.ty_sampler_ptr(), 8u);
 }
 
+inline ValueId fmin_s(Builder &b, ValueId a, ValueId c) noexcept {
+    return b.air_binary("air.fmin.f32", a, c, true);
+}
+inline ValueId fmax_s(Builder &b, ValueId a, ValueId c) noexcept {
+    return b.air_binary("air.fmax.f32", a, c, true);
+}
+inline ValueId fmin_v4(Builder &b, ValueId a, ValueId c) noexcept {
+    return b.air_binary("air.fmin.v4f32", a, c, true);
+}
+inline ValueId fmax_v4(Builder &b, ValueId a, ValueId c) noexcept {
+    return b.air_binary("air.fmax.v4f32", a, c, true);
+}
+inline ValueId sat_s(Module &m, Builder &b, ValueId x) noexcept {
+    return fmin_s(b, fmax_s(b, x, m.c_float(0.0f)), m.c_float(1.0f));
+}
+inline ValueId sat_v4(Module &m, Builder &b, ValueId x) noexcept {
+    return fmin_v4(b, fmax_v4(b, x, m.c_f4(0.0f, 0.0f, 0.0f, 0.0f)),
+                   m.c_f4(1.0f, 1.0f, 1.0f, 1.0f));
+}
+inline ValueId v4_xyz(Builder &b, ValueId v) noexcept { return b.shuffle(v, v, {0u, 1u, 2u}); }
+inline ValueId v4_xy(Builder &b, ValueId v) noexcept { return b.shuffle(v, v, {0u, 1u}); }
+inline ValueId make_v4_3s(Builder &b, ValueId xyz, ValueId w) noexcept {
+    return b.make_f4(b.extract_elt(xyz, 0u), b.extract_elt(xyz, 1u), b.extract_elt(xyz, 2u), w);
+}
+inline ValueId make_i2(Module &m, Builder &b, ValueId x, ValueId y) noexcept {
+    return b.insert_elt(b.insert_elt(m.c_undef(m.ty_i2()), x, 0u), y, 1u);
+}
+inline ValueId mix_v4(Module &m, Builder &b, ValueId a, ValueId c, ValueId t) noexcept {
+    ValueId inv = b.binop(Op::FSub, m.c_f4(1.0f, 1.0f, 1.0f, 1.0f), t);
+    return b.binop(Op::FAdd, b.binop(Op::FMul, a, inv), b.binop(Op::FMul, c, t));
+}
+inline ValueId mat4_mul_v4(Module &m, Builder &b, ValueId ptr, uint32_t as,
+                           ValueId off, ValueId v) noexcept {
+    ValueId c0 = emit_buf_load(m, b, ptr, as, off, m.ty_f4(), 16u);
+    ValueId c1 = emit_buf_load(m, b, ptr, as, b.binop(Op::Add, off, m.c_i32(16)), m.ty_f4(), 16u);
+    ValueId c2 = emit_buf_load(m, b, ptr, as, b.binop(Op::Add, off, m.c_i32(32)), m.ty_f4(), 16u);
+    ValueId c3 = emit_buf_load(m, b, ptr, as, b.binop(Op::Add, off, m.c_i32(48)), m.ty_f4(), 16u);
+    ValueId r0 = b.binop(Op::FMul, c0, splat_scalar(m, b, b.extract_elt(v, 0u), 4u));
+    ValueId r1 = b.binop(Op::FMul, c1, splat_scalar(m, b, b.extract_elt(v, 1u), 4u));
+    ValueId r2 = b.binop(Op::FMul, c2, splat_scalar(m, b, b.extract_elt(v, 2u), 4u));
+    ValueId r3 = b.binop(Op::FMul, c3, splat_scalar(m, b, b.extract_elt(v, 3u), 4u));
+    return b.binop(Op::FAdd, b.binop(Op::FAdd, r0, r1), b.binop(Op::FAdd, r2, r3));
+}
+inline ValueId safe_norm3(Module &m, Builder &b, ValueId v) noexcept {
+    ValueId lsq = emit_fdot(m, b, v, v, 3u);
+    ValueId inv = b.air_unary("air.fast_rsqrt.f32", fmax_s(b, lsq, m.c_float(1e-20f)), true);
+    ValueId nrm = b.binop(Op::FMul, v, splat_scalar(m, b, inv, 3u));
+    return b.select(b.fcmp(FCmpPred::OGt, lsq, m.c_float(1e-20f)), nrm, m.c_zero(m.ty_f3()));
+}
+
+inline ValueId unpack_bgra8(Module &m, Builder &b, ValueId u32_val) noexcept {
+    ValueId s = m.c_float(1.0f / 255.0f);
+    ValueId m8 = m.c_i32(0xFF);
+    auto lane = [&](int32_t sh) noexcept {
+        ValueId v = sh ? b.binop(Op::LShr, u32_val, m.c_i32(sh)) : u32_val;
+        return b.binop(Op::FMul, b.cast(Op::UIToFP, b.binop(Op::And, v, m8), m.ty_float()), s);
+    };
+    return b.make_f4(lane(16), lane(8), lane(0), lane(24));
+}
+
+bool    decode_fvf_layout(uint32_t fvf, VtxDeclLayout &out) noexcept;
+bool    decode_vdecl_layout(const uint32_t *tokens, uint32_t dwords, VtxDeclLayout &out) noexcept;
+ValueId emit_pull_vtx_attr(Module &m, Builder &b, ValueId ab, ValueId vs_u,
+                           ValueId vid, const VtxAttr &attr) noexcept;
+ValueId emit_fs_tail(Module &m, Builder &b, ValueId fs_u, ValueId col,
+                     ValueId fog_v, const FfpKey &key) noexcept;
+
+bool build_util_pair(UtilShaderKind kind, Module &vs_mod, Module &fs_mod) noexcept;
+bool build_vs11_mod(const VtxDeclLayout &decl, const uint32_t *func, uint32_t dwords,
+                    uint32_t clip_mask, Module &vs_mod) noexcept;
+bool build_ps1x_mod(const uint32_t *func, uint32_t dwords, const FfpKey &tail,
+                    Module &fs_mod) noexcept;
+bool build_ffp_vs_mod(const FfpKey &key, const VtxDeclLayout &decl, Module &vs_mod) noexcept;
+bool build_ffp_fs_mod(const FfpKey &key, Module &fs_mod) noexcept;
+
 } // namespace d3d8::kit
 #endif /* P_D3D8_KIT_MIR_HPP */
