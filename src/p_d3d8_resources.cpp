@@ -22,6 +22,22 @@ uint64_t next_retire(const bs_forge_sync_service_v1_t *sync) noexcept {
     return 0ull;
 }
 
+class ForgeEncGuard final : NonCopyable {
+public:
+    explicit ForgeEncGuard(const bs_forge_frame_service_v1_t *f) noexcept
+        : frame_(f), enc_(nullptr) {
+        if (f && f->vt && f->vt->enc_create) enc_ = f->vt->enc_create(f->cmd, 0u);
+    }
+    ~ForgeEncGuard() noexcept {
+        if (enc_ && frame_ && frame_->vt && frame_->vt->enc_destroy) frame_->vt->enc_destroy(enc_);
+    }
+    struct bs_core_cmd_enc *get() const noexcept { return enc_; }
+
+private:
+    const bs_forge_frame_service_v1_t *frame_;
+    struct bs_core_cmd_enc            *enc_;
+};
+
 } // namespace
 
 struct ResourceMgr::BufEntry {
@@ -254,6 +270,52 @@ int ResourceMgr::destroy_tex(uint32_t dev_h, uint32_t tex_h) noexcept {
         texs_.pop_back();
     }
     if (is_default && deps_.devs) deps_.devs->add_default_pool_ref(dev_h, -1);
+    return P_D3D8_OK;
+}
+
+ResourceMgr::PalBank *ResourceMgr::find_or_add_pal(uint32_t dev_h, bool create) noexcept {
+    for (auto &p : pals_) {
+        if (p && p->dev_h == dev_h) return p.get();
+    }
+    if (!create) return nullptr;
+    auto bank = bs_mem::make_unique<PalBank>();
+    if (!bank) return nullptr;
+    bank->dev_h = dev_h;
+    bank->current_idx = 0u;
+    PalBank *ptr = bank.get();
+    pals_.push_back(static_cast<bs_mem::Unique<PalBank> &&>(bank));
+    return ptr;
+}
+
+int ResourceMgr::blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t src_bytes,
+                                 const p_d3d8_wire_tex_upload_req_t &req,
+                                 uint32_t dst_pitch) noexcept {
+    if (!tex.gpu.valid() || !deps_.res_svc || !deps_.frame_svc || !deps_.disp_svc) return P_D3D8_OK;
+    if (!deps_.res_svc->vt->create_buf || !deps_.frame_svc->vt->emit_blit_copy) return P_D3D8_OK;
+    ForgeBufGuard stg(deps_.res_svc, deps_.sync_svc,
+                      deps_.res_svc->vt->create_buf(deps_.res_svc->res, src_bytes, src, src_bytes));
+    if (!stg.valid()) return P_D3D8_ERR_NOMEM;
+    ForgeEncGuard enc(deps_.frame_svc);
+    struct bs_core_cmd_enc *raw = enc.get();
+    if (!raw) return P_D3D8_ERR_NOMEM;
+    deps_.frame_svc->vt->enc_begin(raw);
+    bs_anvil_blit_ids_t ids{};
+    ids.src_buf = stg.id();
+    ids.dst_tex = tex.gpu.id();
+    bs_core_blit_copy_t cp{};
+    cp.copy_kind = 2u;
+    cp.dst_offset = (req.x & 0xFFFFu) | ((req.y & 0xFFFFu) << 16);
+    cp.byte_size = src_bytes;
+    cp.width = req.width;
+    cp.height = req.height;
+    cp.bytes_per_row = dst_pitch;
+    cp.reserved = (req.mip & 0xFFFFu) | ((req.slice & 0xFFFFu) << 16);
+    deps_.frame_svc->vt->emit_blit_copy(deps_.frame_svc->anvil, raw, &ids, &cp);
+    deps_.frame_svc->vt->enc_end(raw);
+    deps_.disp_svc->vt->commit_encoders(deps_.disp_svc->display, &raw, 1u, 0ull);
+    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+    }
     return P_D3D8_OK;
 }
 
