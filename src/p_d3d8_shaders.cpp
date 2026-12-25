@@ -203,4 +203,102 @@ int ShaderMgr::create_ps(const p_d3d8_wire_ps_create_req_t &req,
     return P_D3D8_OK;
 }
 
+int ShaderMgr::destroy_ps(uint32_t dev_h, uint32_t ps_h) noexcept {
+    if (!impl_) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    for (size_t i = 0u; i < impl_->ps_slots.size(); ++i) {
+        if (impl_->ps_slots[i].dev_h == dev_h && impl_->ps_slots[i].handle == ps_h) {
+            release_lib(impl_->ps_slots[i].lib);
+            if (i + 1u < impl_->ps_slots.size()) {
+                impl_->ps_slots[i] = static_cast<PsSlot &&>(impl_->ps_slots[impl_->ps_slots.size() - 1u]);
+            }
+            impl_->ps_slots.pop_back();
+            if (DevShaderBank *b = impl_->find_bank(dev_h); b && b->active_ps == ps_h) {
+                b->active_ps = 0u;
+            }
+            return P_D3D8_OK;
+        }
+    }
+    return P_D3D8_ERR_INVALID;
+}
+
+int ShaderMgr::set_vs_const(const p_d3d8_wire_shader_const_t &req) noexcept {
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.vec4_count == 0u || req.start_reg >= kMaxVsConsts ||
+        req.vec4_count > kMaxVsConsts - req.start_reg) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevShaderBank *b = impl_->ensure_bank(req.dev_h);
+    if (!b) return P_D3D8_ERR_NOMEM;
+    bs_mem_copy(nullptr, b->vs_c + req.start_reg * 4u, req.vec4_count * 16u,
+                req.data, req.vec4_count * 16u);
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::get_vs_const(const p_d3d8_wire_const_get_req_t &req,
+                            p_d3d8_wire_shader_const_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.vec4_count == 0u || req.start_reg >= kMaxVsConsts ||
+        req.vec4_count > kMaxVsConsts - req.start_reg) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    out.dev_h = req.dev_h;
+    out.start_reg = req.start_reg;
+    out.vec4_count = req.vec4_count;
+    if (const DevShaderBank *b = impl_->find_bank(req.dev_h)) {
+        bs_mem_copy(nullptr, out.data, req.vec4_count * 16u,
+                    b->vs_c + req.start_reg * 4u, req.vec4_count * 16u);
+    }
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::set_ps_const(const p_d3d8_wire_shader_const_t &req) noexcept {
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.vec4_count == 0u || req.start_reg >= kMaxPsConsts ||
+        req.vec4_count > kMaxPsConsts - req.start_reg) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevShaderBank *b = impl_->ensure_bank(req.dev_h);
+    if (!b) return P_D3D8_ERR_NOMEM;
+    bs_mem_copy(nullptr, b->ps_c + req.start_reg * 4u, req.vec4_count * 16u,
+                req.data, req.vec4_count * 16u);
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::get_ps_const(const p_d3d8_wire_const_get_req_t &req,
+                            p_d3d8_wire_shader_const_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.vec4_count == 0u || req.start_reg >= kMaxPsConsts ||
+        req.vec4_count > kMaxPsConsts - req.start_reg) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    out.dev_h = req.dev_h;
+    out.start_reg = req.start_reg;
+    out.vec4_count = req.vec4_count;
+    if (const DevShaderBank *b = impl_->find_bank(req.dev_h)) {
+        bs_mem_copy(nullptr, out.data, req.vec4_count * 16u,
+                    b->ps_c + req.start_reg * 4u, req.vec4_count * 16u);
+    }
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::bind_vs(uint32_t dev_h, uint32_t vs_h, uint32_t do_set,
+                       uint32_t &cur_out) noexcept {
+    cur_out = 0u;
+    if (!impl_ || !devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevShaderBank *b = impl_->ensure_bank(dev_h);
+    if (!b) return P_D3D8_ERR_NOMEM;
+    if (do_set) {
+        if ((vs_h & 1u) != 0u) {
+            bool found = false;
+            for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) {
+                if (impl_->vs_slots[i].dev_h == dev_h && impl_->vs_slots[i].handle == vs_h) found = true;
+            }
+            if (!found) return P_D3D8_ERR_INVALID;
+        }
+        b->active_vs = vs_h;
+    }
+    cur_out = b->active_vs;
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
