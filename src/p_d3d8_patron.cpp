@@ -77,6 +77,12 @@ void on_pre_flush(void *ctx, uint32_t dev_h) noexcept {
     if (h->draw) h->draw->flush_device(dev_h);
 }
 
+void on_dev_reset(void *ctx, uint32_t dev_h) noexcept {
+    if (!ctx) return;
+    auto *h = static_cast<p_d3d8_ctx *>(ctx);
+    if (h->res) h->res->unpin_device_targets(dev_h);
+}
+
 void on_dev_destroy(void *ctx, uint32_t dev_h) noexcept {
     if (!ctx) return;
     auto *h = static_cast<p_d3d8_ctx *>(ctx);
@@ -126,6 +132,7 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (!host->draw) return BS_FORGE_ERR_NOMEM;
     host->devs->set_destroy_hook(&on_dev_destroy, host.get());
     host->devs->set_pre_present_hook(&on_pre_flush, host.get());
+    host->devs->set_reset_hook(&on_dev_reset, host.get());
     host->res->set_pre_copy_hook(&on_pre_flush, host.get());
 
     uint64_t vram = temper ? temper->win_gpu.effective_vram_bytes : 0ull;

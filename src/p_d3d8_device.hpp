@@ -75,6 +75,7 @@ public:
     using DestroyHookFn = void (*)(void *ctx, uint32_t dev_h) noexcept;
     void set_destroy_hook(DestroyHookFn fn, void *ctx) noexcept;
     void set_pre_present_hook(DestroyHookFn fn, void *ctx) noexcept;
+    void set_reset_hook(DestroyHookFn fn, void *ctx) noexcept;
     bool has_device(uint32_t dev_h) noexcept;
     bool get_implicit_targets(uint32_t dev_h, bs_tex_id &out_bb, bs_tex_id &out_ds,
                               p_d3d8_wire_pp_t &out_pp) noexcept;
@@ -113,6 +114,8 @@ private:
     void         *destroy_ctx_;
     DestroyHookFn flush_hook_ = nullptr;
     void         *flush_ctx_ = nullptr;
+    DestroyHookFn reset_hook_ = nullptr;
+    void         *reset_ctx_ = nullptr;
     DeviceSlot    devs_[kMaxDevices];
     SwapChainSlot scs_[kMaxSwapChains];
 };

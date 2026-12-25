@@ -231,28 +231,35 @@ int DeviceMgr::reset_device(const p_d3d8_wire_dev_reset_req_t &req,
     p_d3d8_wire_pp_t pp = req.pp;
     int rc = resolve_pp(pp);
     if (rc != P_D3D8_OK) return fail_rep(out, rc);
-    LockGuard guard(&lock_);
-    DeviceSlot *dev = find_dev(req.dev_h);
-    SwapChainSlot *sc = find_sc(req.dev_h, 0u);
-    if (!dev || !sc || dev->default_live != 0u) return fail_rep(out, P_D3D8_ERR_INVALID);
-    for (const auto &other : scs_) {
-        if (other.active && other.dev_h == req.dev_h && !other.is_implicit) {
-            return fail_rep(out, P_D3D8_ERR_INVALID);
+    DestroyHookFn reset_fn = nullptr;
+    void *reset_ctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        DeviceSlot *dev = find_dev(req.dev_h);
+        SwapChainSlot *sc = find_sc(req.dev_h, 0u);
+        if (!dev || !sc || dev->default_live != 0u) return fail_rep(out, P_D3D8_ERR_INVALID);
+        for (const auto &other : scs_) {
+            if (other.active && other.dev_h == req.dev_h && !other.is_implicit) {
+                return fail_rep(out, P_D3D8_ERR_INVALID);
+            }
         }
+        if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+            deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+        }
+        p_d3d8_wire_pp_t saved_pp = sc->pp;
+        sc->pp = pp;
+        rc = alloc_sc_targets(*sc);
+        if (rc != P_D3D8_OK) {
+            sc->pp = saved_pp;
+            return fail_rep(out, rc);
+        }
+        dev->active_rt_h = sc->bb_h;
+        dev->active_ds_h = sc->ds_h;
+        reset_fn = reset_hook_;
+        reset_ctx = reset_ctx_;
+        out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
     }
-    if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
-        deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
-    }
-    p_d3d8_wire_pp_t saved_pp = sc->pp;
-    sc->pp = pp;
-    rc = alloc_sc_targets(*sc);
-    if (rc != P_D3D8_OK) {
-        sc->pp = saved_pp;
-        return fail_rep(out, rc);
-    }
-    dev->active_rt_h = sc->bb_h;
-    dev->active_ds_h = sc->ds_h;
-    out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
+    if (reset_fn) reset_fn(reset_ctx, req.dev_h);
     return P_D3D8_OK;
 }
 
@@ -366,6 +373,12 @@ void DeviceMgr::set_pre_present_hook(DestroyHookFn fn, void *ctx) noexcept {
     LockGuard guard(&lock_);
     flush_hook_ = fn;
     flush_ctx_ = ctx;
+}
+
+void DeviceMgr::set_reset_hook(DestroyHookFn fn, void *ctx) noexcept {
+    LockGuard guard(&lock_);
+    reset_hook_ = fn;
+    reset_ctx_ = ctx;
 }
 
 bool DeviceMgr::has_device(uint32_t dev_h) noexcept {
