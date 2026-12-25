@@ -23,6 +23,12 @@ static int set_rs(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h, uint32_t
             r.status == P_D3D8_OK) ? 0 : -1;
 }
 
+static int set_tss(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h, uint32_t s, uint32_t t, uint32_t v) {
+    p_d3d8_wire_tss_req_t q = {dev_h, s, t, v};
+    p_d3d8_wire_status_rep_t r;
+    return (rpc_do(rpc, P_D3D8_OP_TSS_SET, &q, sizeof(q), &r, sizeof(r)) == 0 && r.status == P_D3D8_OK) ? 0 : -1;
+}
+
 static int readback_center(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h, uint8_t px[4]) {
     uint8_t fb[64u * 64u * 4u];
     memset(fb, 0, sizeof(fb));
@@ -152,6 +158,93 @@ static int check_ffp_ps11_alpha_and_x8(const bs_guest_rpc_service_v1_t *rpc, uin
     return rc;
 }
 
+struct RhwColVtx {
+    float    x, y, z, rhw;
+    uint32_t col;
+};
+
+static int check_uv_xform_and_mat(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    uint32_t split[4] = {0xFFFF0000u, 0xFF00FF00u, 0xFFFF0000u, 0xFF00FF00u};
+    uint32_t tx = 0u;
+    if (make_tex_2x2(rpc, dev_h, P_D3D8_FMT_A8R8G8B8, split, &tx)) return 30;
+    p_d3d8_wire_xform_req_t xm = {.dev_h = dev_h, .xform_type = 16u,
+        .m = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.5f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f}};
+    struct RhwUvVtx qv[3] = {
+        {-10.f, -10.f, 0.5f, 1.f, 0.25f, 0.5f}, {140.f, -10.f, 0.5f, 1.f, 0.25f, 0.5f},
+        {-10.f, 140.f, 0.5f, 1.f, 0.25f, 0.5f},
+    };
+    p_d3d8_wire_draw_up_req_t up1 = {(uint64_t)(uintptr_t)qv, 0ull, dev_h, 4u, 1u, 24u, 0u, 3u, 0u, 72u, 0u, 0u};
+    p_d3d8_wire_handle_req_t dh = {dev_h, 0u}, v_uv = {dev_h, 0x0104u}, v_pn = {dev_h, 0x0012u};
+    p_d3d8_wire_handle_req_t htx = {dev_h, tx};
+    p_d3d8_wire_tss_req_t tb1 = {dev_h, 0u, 1u, tx}, tb0 = {dev_h, 0u, 1u, 0u};
+    p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 1u, 0xFF000000u, 1.0f, 0u};
+    p_d3d8_wire_status_rep_t st;
+    uint8_t px[4] = {0u, 0u, 0u, 0u};
+    int rc = 0;
+    if (rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb1, sizeof(tb1), &st, sizeof(st)) ||
+        set_tss(rpc, dev_h, 0u, 1u, 2u) || set_tss(rpc, dev_h, 0u, 2u, 2u) ||
+        set_tss(rpc, dev_h, 0u, 16u, 1u) || set_tss(rpc, dev_h, 0u, 17u, 1u) ||
+        set_tss(rpc, dev_h, 0u, 24u, 2u) ||
+        rpc_do(rpc, P_D3D8_OP_XFORM_SET, &xm, sizeof(xm), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &v_uv, sizeof(v_uv), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up1, sizeof(up1), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 0, 2) ||
+        !near_u8(px[1], 255, 2) || !near_u8(px[2], 0, 2)) rc = 31;
+    (void)set_tss(rpc, dev_h, 0u, 24u, 0u);
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb0, sizeof(tb0), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_DESTROY, &htx, sizeof(htx), &st, sizeof(st));
+    if (rc) return rc;
+    p_d3d8_wire_material_t mat = {.dev_h = dev_h, .diffuse = {0.f, 0.5f, 1.f, 1.f}, .power = 8.f};
+    p_d3d8_wire_light_t lt = {.dev_h = dev_h, .type = 3u, .diffuse = {1.f, 1.f, 1.f, 1.f}, .dir = {0.f, 0.f, 1.f}};
+    p_d3d8_wire_rs_req_t len = {dev_h, 0u, 1u, 0u};
+    float pv[18] = {-2.f, -2.f, 0.5f, 0.f, 0.f, -1.f, 4.f, -2.f, 0.5f, 0.f, 0.f, -1.f,
+                    -2.f, 4.f, 0.5f, 0.f, 0.f, -1.f};
+    p_d3d8_wire_draw_up_req_t up2 = {(uint64_t)(uintptr_t)pv, 0ull, dev_h, 4u, 1u, 24u, 0u, 3u, 0u, 72u, 0u, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_MATERIAL_SET, &mat, sizeof(mat), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_LIGHT_SET, &lt, sizeof(lt), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_LIGHT_ENABLE, &len, sizeof(len), &st, sizeof(st)) ||
+        set_tss(rpc, dev_h, 0u, 1u, 2u) || set_tss(rpc, dev_h, 0u, 2u, 0u) ||
+        set_rs(rpc, dev_h, 137u, 1u) || set_rs(rpc, dev_h, 139u, 0u) ||
+        set_rs(rpc, dev_h, 141u, 1u) || set_rs(rpc, dev_h, 145u, 1u) ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &v_pn, sizeof(v_pn), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up2, sizeof(up2), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 255, 3) ||
+        !near_u8(px[1], 128, 3) || !near_u8(px[2], 0, 3)) rc = 32;
+    (void)set_rs(rpc, dev_h, 137u, 0u);
+    return rc;
+}
+
+static int check_independent_ds_clear(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    struct RhwColVtx g[3] = {{-10.f, -10.f, 0.2f, 1.f, 0xFF00FF00u},
+        {140.f, -10.f, 0.2f, 1.f, 0xFF00FF00u}, {-10.f, 140.f, 0.2f, 1.f, 0xFF00FF00u}};
+    struct RhwColVtx r[3] = {{-10.f, -10.f, 0.5f, 1.f, 0xFFFF0000u},
+        {140.f, -10.f, 0.5f, 1.f, 0xFFFF0000u}, {-10.f, 140.f, 0.5f, 1.f, 0xFFFF0000u}};
+    p_d3d8_wire_draw_up_req_t upg = {(uint64_t)(uintptr_t)g, 0ull, dev_h, 4u, 1u, 20u, 0u, 3u, 0u, 60u, 0u, 0u};
+    p_d3d8_wire_draw_up_req_t upr = {(uint64_t)(uintptr_t)r, 0ull, dev_h, 4u, 1u, 20u, 0u, 3u, 0u, 60u, 0u, 0u};
+    p_d3d8_wire_handle_req_t dh = {dev_h, 0u}, vsb = {dev_h, 0x0044u};
+    p_d3d8_wire_clear_req_t cl_all = {0ull, dev_h, 0u, 7u, 0xFF000000u, 1.0f, 0u};
+    p_d3d8_wire_clear_req_t cl_stn = {0ull, dev_h, 0u, 4u, 0u, 1.0f, 0x5Au};
+    p_d3d8_wire_status_rep_t st;
+    uint8_t px[4] = {0u, 0u, 0u, 0u};
+    if (set_rs(rpc, dev_h, 7u, 1u) || set_rs(rpc, dev_h, 14u, 1u) || set_rs(rpc, dev_h, 23u, 2u) ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &vsb, sizeof(vsb), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl_all, sizeof(cl_all), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &upg, sizeof(upg), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl_stn, sizeof(cl_stn), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &upr, sizeof(upr), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 0, 2) ||
+        !near_u8(px[1], 255, 2) || !near_u8(px[2], 0, 2)) return 40;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
     bs_host_create_info_t info = {.size = (uint32_t)sizeof(info),
@@ -174,11 +267,13 @@ int main(int argc, char **argv) {
               dev.status == P_D3D8_OK) ? 0 : 2;
     if (rc == 0) rc = check_write_mask_and_psize(rpc, dev.dev_h);
     if (rc == 0) rc = check_ffp_ps11_alpha_and_x8(rpc, dev.dev_h);
+    if (rc == 0) rc = check_uv_xform_and_mat(rpc, dev.dev_h);
+    if (rc == 0) rc = check_independent_ds_clear(rpc, dev.dev_h);
     p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
     p_d3d8_wire_status_rep_t st;
     if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
     bs_host_destroy(host);
     if (rc != 0) fprintf(stderr, "[FAIL] test_p_d3d8_kind6_gfx_gpu rc=%d\n", rc);
-    else printf("[PASS] test_p_d3d8_kind6_gfx_gpu (write_mask, psize_tri, ps11_alpha, x8_alpha)\n");
+    else printf("[PASS] test_p_d3d8_kind6_gfx_gpu (write_mask, psize, ps11_alpha, x8, uv_xform, mat, ds_clr)\n");
     return rc;
 }
