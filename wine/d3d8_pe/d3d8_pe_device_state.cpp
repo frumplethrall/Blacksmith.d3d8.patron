@@ -182,4 +182,94 @@ HRESULT STDMETHODCALLTYPE DeviceObject::SetLight(DWORD idx, const D3DLIGHT8 *lt)
     return to_hresult(rep.status);
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::GetLight(DWORD idx, D3DLIGHT8 *lt) {
+    if (!lt) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, idx};
+    p_d3d8_wire_light_t rep;
+    if (!rpc_call(P_D3D8_OP_LIGHT_GET, req, rep)) return D3DERR_INVALIDCALL;
+    lt->Type = static_cast<D3DLIGHTTYPE>(rep.type);
+    copy_c4_from(rep.diffuse, lt->Diffuse);
+    copy_c4_from(rep.specular, lt->Specular);
+    copy_c4_from(rep.ambient, lt->Ambient);
+    lt->Position.x = rep.pos[0];
+    lt->Position.y = rep.pos[1];
+    lt->Position.z = rep.pos[2];
+    lt->Direction.x = rep.dir[0];
+    lt->Direction.y = rep.dir[1];
+    lt->Direction.z = rep.dir[2];
+    lt->Range = rep.range;
+    lt->Falloff = rep.falloff;
+    lt->Attenuation0 = rep.atten0;
+    lt->Attenuation1 = rep.atten1;
+    lt->Attenuation2 = rep.atten2;
+    lt->Theta = rep.theta;
+    lt->Phi = rep.phi;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::LightEnable(DWORD idx, WINBOOL enable) {
+    p_d3d8_wire_rs_req_t req{dev_h_, idx, enable ? 1u : 0u, 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_LIGHT_ENABLE, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetLightEnable(DWORD idx, WINBOOL *enable) {
+    if (!enable) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_rs_req_t req{dev_h_, idx, 0u, 1u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_LIGHT_ENABLE, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *enable = (rep.value != 0u) ? TRUE : FALSE;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetClipPlane(DWORD idx, const float *plane) {
+    if (!plane) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_clip_plane_t req{dev_h_, idx, 0u, 0u, {plane[0], plane[1], plane[2], plane[3]}};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_CLIP_PLANE_SET, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetClipPlane(DWORD idx, float *plane) {
+    if (!plane) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, idx};
+    p_d3d8_wire_clip_plane_t rep;
+    if (!rpc_call(P_D3D8_OP_CLIP_PLANE_GET, req, rep)) return D3DERR_INVALIDCALL;
+    for (uint32_t i = 0u; i < 4u; ++i) plane[i] = rep.plane[i];
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetClipStatus(const D3DCLIPSTATUS8 *st) {
+    if (!st) return D3DERR_INVALIDCALL;
+    clip_status_.ClipUnion = st->ClipUnion;
+    clip_status_.ClipIntersection = st->ClipIntersection;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetClipStatus(D3DCLIPSTATUS8 *st) {
+    if (!st) return D3DERR_INVALIDCALL;
+    st->ClipUnion = clip_status_.ClipUnion;
+    st->ClipIntersection = clip_status_.ClipIntersection;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetRenderState(D3DRENDERSTATETYPE st, DWORD val) {
+    p_d3d8_wire_rs_req_t req{dev_h_, static_cast<uint32_t>(st), val, 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_RS_SET, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetRenderState(D3DRENDERSTATETYPE st, DWORD *val) {
+    if (!val) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_rs_req_t req{dev_h_, static_cast<uint32_t>(st), 0u, 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_RS_GET, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *val = rep.value;
+    return D3D_OK;
+}
+
 } // namespace d3d8::pe
