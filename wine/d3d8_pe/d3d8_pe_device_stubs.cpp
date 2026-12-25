@@ -78,28 +78,6 @@ HRESULT STDMETHODCALLTYPE DeviceObject::ProcessVertices(UINT, UINT, UINT,
                                                         IDirect3DVertexBuffer8 *, DWORD) {
     return D3DERR_NOTAVAILABLE;
 }
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateVertexShader(const DWORD *, const DWORD *,
-                                                           DWORD *, DWORD) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetVertexShader(DWORD) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShader(DWORD *h) {
-    if (h) *h = 0u;
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DeleteVertexShader(DWORD) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::SetVertexShaderConstant(DWORD, const void *, DWORD) {
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderConstant(DWORD, void *, DWORD) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderDeclaration(DWORD, void *, DWORD *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderFunction(DWORD, void *, DWORD *) {
-    return D3DERR_NOTAVAILABLE;
-}
 HRESULT STDMETHODCALLTYPE DeviceObject::SetStreamSource(UINT, IDirect3DVertexBuffer8 *, UINT) {
     return D3D_OK;
 }
@@ -108,24 +86,6 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetStreamSource(UINT, IDirect3DVertexBuf
 }
 HRESULT STDMETHODCALLTYPE DeviceObject::SetIndices(IDirect3DIndexBuffer8 *, UINT) { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE DeviceObject::GetIndices(IDirect3DIndexBuffer8 **, UINT *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreatePixelShader(const DWORD *, DWORD *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetPixelShader(DWORD) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShader(DWORD *h) {
-    if (h) *h = 0u;
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::DeletePixelShader(DWORD) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::SetPixelShaderConstant(DWORD, const void *, DWORD) {
-    return D3D_OK;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShaderConstant(DWORD, void *, DWORD) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShaderFunction(DWORD, void *, DWORD *) {
     return D3DERR_NOTAVAILABLE;
 }
 HRESULT STDMETHODCALLTYPE DeviceObject::DrawRectPatch(UINT, const float *,
