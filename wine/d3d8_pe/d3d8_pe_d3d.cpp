@@ -16,6 +16,12 @@ void copy_bytes(void *dst, const void *src, size_t n) noexcept {
     for (size_t i = 0u; i < n; ++i) d[i] = s[i];
 }
 
+HRESULT rpc_check(uint32_t op, const p_d3d8_wire_check_req_t &req) noexcept {
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(op, req, rep)) return D3DERR_NOTAVAILABLE;
+    return to_hresult(rep.status);
+}
+
 } // namespace
 
 D3D8Object::D3D8Object(uint32_t sdk_version) noexcept : sdk_version_(sdk_version) {}
@@ -86,30 +92,52 @@ HRESULT STDMETHODCALLTYPE D3D8Object::GetAdapterDisplayMode(UINT adapter,
     return D3D_OK;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceType(UINT adapter, D3DDEVTYPE, D3DFORMAT,
-                                                      D3DFORMAT, BOOL) {
-    return (adapter == D3DADAPTER_DEFAULT) ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
+HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceType(UINT adapter, D3DDEVTYPE dev_type,
+                                                      D3DFORMAT disp_fmt, D3DFORMAT bb_fmt,
+                                                      BOOL windowed) {
+    p_d3d8_wire_check_req_t req{adapter, static_cast<uint32_t>(dev_type),
+                                static_cast<uint32_t>(disp_fmt), static_cast<uint32_t>(bb_fmt),
+                                0u, 0u, windowed ? 1u : 0u, 0u};
+    return rpc_check(P_D3D8_OP_CHECK_DEV_TYPE, req);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceFormat(UINT adapter, D3DDEVTYPE, D3DFORMAT,
-                                                        DWORD, D3DRESOURCETYPE, D3DFORMAT) {
-    return (adapter == D3DADAPTER_DEFAULT) ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
+HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceFormat(UINT adapter, D3DDEVTYPE dev_type,
+                                                        D3DFORMAT adapter_fmt, DWORD usage,
+                                                        D3DRESOURCETYPE rtype,
+                                                        D3DFORMAT check_fmt) {
+    p_d3d8_wire_check_req_t req{adapter, static_cast<uint32_t>(dev_type),
+                                static_cast<uint32_t>(adapter_fmt), static_cast<uint32_t>(check_fmt),
+                                usage, static_cast<uint32_t>(rtype), 0u, 0u};
+    return rpc_check(P_D3D8_OP_CHECK_DEV_FMT, req);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE,
-                                                                 D3DFORMAT, BOOL,
-                                                                 D3DMULTISAMPLE_TYPE) {
-    return (adapter == D3DADAPTER_DEFAULT) ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
+HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceMultiSampleType(UINT adapter, D3DDEVTYPE dev_type,
+                                                                 D3DFORMAT surf_fmt, BOOL windowed,
+                                                                 D3DMULTISAMPLE_TYPE samples) {
+    p_d3d8_wire_check_req_t req{adapter, static_cast<uint32_t>(dev_type),
+                                static_cast<uint32_t>(surf_fmt), 0u, 0u, 0u,
+                                windowed ? 1u : 0u, static_cast<uint32_t>(samples)};
+    return rpc_check(P_D3D8_OP_CHECK_MULTISAMPLE, req);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE, D3DFORMAT,
-                                                             D3DFORMAT, D3DFORMAT) {
-    return (adapter == D3DADAPTER_DEFAULT) ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
+HRESULT STDMETHODCALLTYPE D3D8Object::CheckDepthStencilMatch(UINT adapter, D3DDEVTYPE dev_type,
+                                                             D3DFORMAT adapter_fmt,
+                                                             D3DFORMAT rt_fmt, D3DFORMAT ds_fmt) {
+    p_d3d8_wire_check_req_t req{adapter, static_cast<uint32_t>(dev_type),
+                                static_cast<uint32_t>(adapter_fmt), static_cast<uint32_t>(rt_fmt),
+                                static_cast<uint32_t>(ds_fmt), 0u, 0u, 0u};
+    return rpc_check(P_D3D8_OP_CHECK_DEPTH_MATCH, req);
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::GetDeviceCaps(UINT adapter, D3DDEVTYPE, D3DCAPS8 *out_caps) {
-    if (adapter != D3DADAPTER_DEFAULT || !out_caps) return D3DERR_INVALIDCALL;
-    return D3DERR_NOTAVAILABLE;
+HRESULT STDMETHODCALLTYPE D3D8Object::GetDeviceCaps(UINT adapter, D3DDEVTYPE dev_type,
+                                                    D3DCAPS8 *out_caps) {
+    if (!out_caps) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_caps_req_t req{sdk_version_, adapter, static_cast<uint32_t>(dev_type), 0u};
+    p_d3d8_wire_caps_rep_t rep;
+    if (!rpc_call(P_D3D8_OP_GET_CAPS, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    caps_from_wire(rep, *out_caps);
+    return D3D_OK;
 }
 
 HMONITOR STDMETHODCALLTYPE D3D8Object::GetAdapterMonitor(UINT adapter) {
@@ -117,12 +145,25 @@ HMONITOR STDMETHODCALLTYPE D3D8Object::GetAdapterMonitor(UINT adapter) {
                                            : nullptr;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::CreateDevice(UINT adapter, D3DDEVTYPE, HWND, DWORD,
+HRESULT STDMETHODCALLTYPE D3D8Object::CreateDevice(UINT adapter, D3DDEVTYPE dev_type,
+                                                   HWND focus_wnd, DWORD behavior_flags,
                                                    D3DPRESENT_PARAMETERS *pp,
                                                    IDirect3DDevice8 **out_dev) {
     if (out_dev) *out_dev = nullptr;
-    if (adapter != D3DADAPTER_DEFAULT || !pp || !out_dev) return D3DERR_INVALIDCALL;
-    return D3DERR_NOTAVAILABLE;
+    if (!pp || !out_dev) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_dev_create_req_t req{sdk_version_, adapter, static_cast<uint32_t>(dev_type),
+                                     behavior_flags, {}};
+    pp_to_wire(*pp, focus_wnd, req.pp);
+    p_d3d8_wire_dev_rep_t rep;
+    if (!rpc_call(P_D3D8_OP_DEV_CREATE, req, rep)) return D3DERR_NOTAVAILABLE;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    pp_from_wire(rep.resolved_pp, *pp);
+    DeviceInit init{this, sdk_version_, adapter, dev_type, focus_wnd, behavior_flags,
+                    rep.dev_h, rep.sc_h, rep.bb_h, rep.ds_h, *pp};
+    DeviceObject *dev = create_com<DeviceObject>(init);
+    if (!dev) return E_OUTOFMEMORY;
+    *out_dev = dev;
+    return D3D_OK;
 }
 
 IDirect3D8 *create_d3d8(uint32_t sdk_version) noexcept {
