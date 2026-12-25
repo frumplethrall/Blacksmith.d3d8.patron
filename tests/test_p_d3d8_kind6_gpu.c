@@ -273,6 +273,40 @@ static int check_proc_and_patch(const bs_guest_rpc_service_v1_t *rpc, uint32_t d
     return rc;
 }
 
+__attribute__((noinline)) static void clobber_stack_frame(void) {
+    volatile uint8_t poison[4096];
+    for (size_t i = 0u; i < sizeof(poison); ++i) poison[i] = 0xAAu;
+}
+
+static int check_unbound_draw_and_sc_lifecycle(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h,
+                                               const p_d3d8_wire_pp_t *pp) {
+    p_d3d8_wire_stream_req_t sb = {dev_h, 0u, 0u, 0u}, sb_rep;
+    p_d3d8_wire_draw_req_t dr = {dev_h, 4u, 0u, 1u, 0u, 0u, 0u, 0u};
+    p_d3d8_wire_status_rep_t st;
+    if (rpc_do(rpc, P_D3D8_OP_STREAM_SET, &sb, sizeof(sb), &sb_rep, sizeof(sb_rep)) != 0) return 60;
+    if (rpc_do(rpc, P_D3D8_OP_DRAW_PRIM, &dr, sizeof(dr), &st, sizeof(st)) != 0 ||
+        st.status == P_D3D8_OK) return 61;
+    p_d3d8_wire_dev_reset_req_t sr;
+    memset(&sr, 0, sizeof(sr));
+    sr.dev_h = dev_h;
+    sr.pp = *pp;
+    p_d3d8_wire_dev_rep_t srep;
+    if (rpc_do(rpc, P_D3D8_OP_SWAPCHAIN_CREATE, &sr, sizeof(sr), &srep, sizeof(srep)) != 0 ||
+        srep.status != P_D3D8_OK) return 62;
+    p_d3d8_wire_present_req_t pres;
+    memset(&pres, 0, sizeof(pres));
+    pres.dev_h = dev_h;
+    pres.sc_h = srep.sc_h;
+    if (rpc_do(rpc, P_D3D8_OP_SWAPCHAIN_PRESENT, &pres, sizeof(pres), &st, sizeof(st)) != 0 ||
+        st.status != P_D3D8_OK) return 63;
+    p_d3d8_wire_handle_req_t sd = {dev_h, srep.sc_h};
+    if (rpc_do(rpc, P_D3D8_OP_SWAPCHAIN_DESTROY, &sd, sizeof(sd), &st, sizeof(st)) != 0 ||
+        st.status != P_D3D8_OK) return 64;
+    uint8_t px[4] = {0u, 0u, 0u, 0u};
+    if (readback_center(rpc, dev_h, px) != 0) return 65;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
     bs_host_create_info_t info;
@@ -287,6 +321,7 @@ int main(int argc, char **argv) {
         bs_host_destroy(host);
         return 2;
     }
+    clobber_stack_frame();
     bs_cap_info_v1_t cap;
     memset(&cap, 0, sizeof(cap));
     if (bs_host_resolve_capability(host, BS_CAP_DOMAIN_FEATURE, P_D3D8_CAP_GUEST_RPC,
@@ -313,6 +348,7 @@ int main(int argc, char **argv) {
     if (rc == 0) rc = check_state_blocks(rpc, dev.dev_h);
     if (rc == 0) rc = check_3d_lit_tex_fan(rpc, dev.dev_h);
     if (rc == 0) rc = check_proc_and_patch(rpc, dev.dev_h);
+    if (rc == 0) rc = check_unbound_draw_and_sc_lifecycle(rpc, dev.dev_h, &cr.pp);
     p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
     p_d3d8_wire_status_rep_t st;
     if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
