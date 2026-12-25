@@ -318,7 +318,7 @@ static int check_pinned_rt_and_bb_readback(const bs_guest_rpc_service_v1_t *rpc,
         rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) != 0) return 70;
     p_d3d8_wire_tex_create_req_t tc = {
         dev_h, P_D3D8_TEX_KIND_SURFACE, 16u, 16u, 1u, 1u, 1u,
-        P_D3D8_FMT_A8R8G8B8, P_D3D8_POOL_DEFAULT, 0u,
+        P_D3D8_FMT_A8R8G8B8, P_D3D8_POOL_DEFAULT, 0u, 0u, 0u,
     };
     p_d3d8_wire_res_rep_t rt;
     if (rpc_do(rpc, P_D3D8_OP_TEX_CREATE, &tc, sizeof(tc), &rt, sizeof(rt)) != 0 ||
