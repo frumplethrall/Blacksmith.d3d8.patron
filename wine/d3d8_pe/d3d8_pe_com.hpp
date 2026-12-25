@@ -17,6 +17,10 @@
 
 namespace d3d8::pe {
 
+constexpr GUID kIidIUnknown = {
+    0x00000000u, 0x0000u, 0x0000u, {0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u},
+};
+
 inline bool guid_eq(REFIID a, REFIID b) noexcept {
     if (a.Data1 != b.Data1 || a.Data2 != b.Data2 || a.Data3 != b.Data3) return false;
     for (uint32_t i = 0u; i < 8u; ++i) {
@@ -59,7 +63,7 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (guid_eq(riid, IID_IUnknown) || guid_eq(riid, Derived::kIid)) {
+        if (guid_eq(riid, kIidIUnknown) || guid_eq(riid, Derived::kIid)) {
             *ppv = static_cast<Iface *>(this);
             AddRef();
             return S_OK;
