@@ -98,4 +98,105 @@ bool decode_vdecl_layout(const uint32_t *tokens, uint32_t dwords, VtxDeclLayout 
     return false;
 }
 
+namespace {
+
+using PullFn = ValueId (*)(Module &, Builder &, ValueId, ValueId) noexcept;
+
+ValueId pull_f1(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    return b.make_f4(emit_buf_load(m, b, p, 1u, off, m.ty_float(), 4u),
+                     m.c_float(0.0f), m.c_float(0.0f), m.c_float(1.0f));
+}
+ValueId pull_f2(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    ValueId x = emit_buf_load(m, b, p, 1u, off, m.ty_float(), 4u);
+    ValueId y = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(4)), m.ty_float(), 4u);
+    return b.make_f4(x, y, m.c_float(0.0f), m.c_float(1.0f));
+}
+ValueId pull_f3(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    ValueId x = emit_buf_load(m, b, p, 1u, off, m.ty_float(), 4u);
+    ValueId y = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(4)), m.ty_float(), 4u);
+    ValueId z = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(8)), m.ty_float(), 4u);
+    return b.make_f4(x, y, z, m.c_float(1.0f));
+}
+ValueId pull_f4(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    ValueId x = emit_buf_load(m, b, p, 1u, off, m.ty_float(), 4u);
+    ValueId y = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(4)), m.ty_float(), 4u);
+    ValueId z = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(8)), m.ty_float(), 4u);
+    ValueId w = emit_buf_load(m, b, p, 1u, b.binop(Op::Add, off, m.c_i32(12)), m.ty_float(), 4u);
+    return b.make_f4(x, y, z, w);
+}
+ValueId pull_color(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    return unpack_bgra8(m, b, emit_buf_load(m, b, p, 1u, off, m.ty_i32(), 4u));
+}
+ValueId pull_u8x4(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    ValueId u = emit_buf_load(m, b, p, 1u, off, m.ty_i32(), 4u);
+    ValueId m8 = m.c_i32(0xFF);
+    auto lane = [&](int32_t sh) noexcept {
+        ValueId v = sh ? b.binop(Op::LShr, u, m.c_i32(sh)) : u;
+        return b.cast(Op::UIToFP, b.binop(Op::And, v, m8), m.ty_float());
+    };
+    return b.make_f4(lane(0), lane(8), lane(16), lane(24));
+}
+ValueId pull_s16x2(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    ValueId o2 = b.binop(Op::Add, off, m.c_i32(2));
+    ValueId s0 = b.cast(Op::SIToFP, emit_buf_load(m, b, p, 1u, off, m.ty_i16(), 2u), m.ty_float());
+    ValueId s1 = b.cast(Op::SIToFP, emit_buf_load(m, b, p, 1u, o2, m.ty_i16(), 2u), m.ty_float());
+    return b.make_f4(s0, s1, m.c_float(0.0f), m.c_float(1.0f));
+}
+ValueId pull_s16x4(Module &m, Builder &b, ValueId p, ValueId off) noexcept {
+    auto ld = [&](int32_t d) noexcept {
+        ValueId a = d ? b.binop(Op::Add, off, m.c_i32(d)) : off;
+        return b.cast(Op::SIToFP, emit_buf_load(m, b, p, 1u, a, m.ty_i16(), 2u), m.ty_float());
+    };
+    return b.make_f4(ld(0), ld(2), ld(4), ld(6));
+}
+
+constexpr std::array<PullFn, 8> kPullTable = {
+    &pull_f1, &pull_f2, &pull_f3, &pull_f4, &pull_color, &pull_u8x4, &pull_s16x2, &pull_s16x4,
+};
+
+constexpr std::array<FCmpPred, 9> kAlphaPred = {
+    FCmpPred::OEq, FCmpPred::OEq, FCmpPred::OLt, FCmpPred::OEq, FCmpPred::OLe,
+    FCmpPred::OGt, FCmpPred::ONe, FCmpPred::OGe, FCmpPred::OEq,
+};
+
+} // namespace
+
+ValueId emit_pull_vtx_attr(Module &m, Builder &b, ValueId ab, ValueId vs_u,
+                           ValueId vid, const VtxAttr &attr) noexcept {
+    if (!attr.present || attr.stream >= kMaxStages || attr.type >= kPullTable.size()) {
+        return m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    ValueId sptr = ab_load_buf(m, b, ab, kAbVtxStreamBase + attr.stream, 1u);
+    int32_t st_off = static_cast<int32_t>(offsetof(FfpVsUniforms, stream_strides) + attr.stream * 4u);
+    ValueId stride = emit_buf_load(m, b, vs_u, 2u, m.c_i32(st_off), m.ty_i32(), 4u);
+    ValueId base = b.binop(Op::Add, b.binop(Op::Mul, vid, stride), m.c_i32(attr.offset));
+    return kPullTable[attr.type](m, b, sptr, base);
+}
+
+ValueId emit_fs_tail(Module &m, Builder &b, ValueId fs_u, ValueId col,
+                     ValueId fog_v, const FfpKey &key) noexcept {
+    if (key.alpha_test_en && key.alpha_func >= 1u && key.alpha_func <= 7u) {
+        if (key.alpha_func == 1u) {
+            b.discard_fragment();
+        } else {
+            ValueId ref = emit_buf_load(m, b, fs_u, 2u, m.c_i32(44), m.ty_float(), 4u);
+            ValueId pass = b.fcmp(kAlphaPred[key.alpha_func], b.extract_elt(col, 3u), ref);
+            BlockId disc_bb = b.new_block();
+            BlockId cont_bb = b.new_block();
+            b.cond_br(pass, cont_bb, disc_bb);
+            b.set_block(disc_bb);
+            b.discard_fragment();
+            b.br(cont_bb);
+            b.set_block(cont_bb);
+        }
+    }
+    if (key.fog_en) {
+        ValueId fcol = emit_buf_load(m, b, fs_u, 2u, m.c_i32(16), m.ty_f4(), 16u);
+        ValueId ft = splat_scalar(m, b, sat_s(m, b, fog_v), 4u);
+        ValueId blended = mix_v4(m, b, fcol, col, ft);
+        col = b.insert_elt(blended, b.extract_elt(col, 3u), 3u);
+    }
+    return col;
+}
+
 } // namespace d3d8::kit
