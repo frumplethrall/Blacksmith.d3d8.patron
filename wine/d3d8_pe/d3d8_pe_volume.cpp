@@ -98,4 +98,99 @@ D3DVOLUME_DESC pe_make_vol_desc(D3DFORMAT fmt, DWORD usage, D3DPOOL pool,
     return d;
 }
 
+VolumeObject::VolumeObject(const VolumeInit &i) noexcept
+    : dev_(i.dev), container_(i.container), dev_h_(i.dev_h), tex_h_(i.tex_h), mip_(i.mip),
+      desc_(i.desc), slot_(nullptr), priv_() {
+    if (dev_) dev_->AddRef();
+    if (container_) container_->AddRef();
+    slot_ = static_cast<VolLockSlot *>(bs_wine_patron_calloc(1u, sizeof(VolLockSlot)));
+}
+
+VolumeObject::~VolumeObject() noexcept {
+    priv_.clear();
+    pe_free_vol_slots(slot_, 1u);
+    if (container_) container_->Release();
+    if (dev_) dev_->Release();
+}
+
+HRESULT STDMETHODCALLTYPE VolumeObject::GetDevice(IDirect3DDevice8 **out_dev) {
+    if (!out_dev) return D3DERR_INVALIDCALL;
+    *out_dev = dev_;
+    if (dev_) dev_->AddRef();
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE VolumeObject::SetPrivateData(REFGUID g, const void *d, DWORD s, DWORD f) {
+    return priv_.set(g, d, s, f);
+}
+HRESULT STDMETHODCALLTYPE VolumeObject::GetPrivateData(REFGUID g, void *d, DWORD *s) {
+    return priv_.get(g, d, s);
+}
+HRESULT STDMETHODCALLTYPE VolumeObject::FreePrivateData(REFGUID g) { return priv_.erase(g); }
+
+HRESULT STDMETHODCALLTYPE VolumeObject::GetContainer(REFIID riid, void **out_cont) {
+    if (!out_cont) return D3DERR_INVALIDCALL;
+    IUnknown *owner = container_ ? container_ : static_cast<IUnknown *>(dev_);
+    return owner ? owner->QueryInterface(riid, out_cont) : E_NOINTERFACE;
+}
+
+HRESULT STDMETHODCALLTYPE VolumeObject::GetDesc(D3DVOLUME_DESC *out_desc) {
+    if (!out_desc) return D3DERR_INVALIDCALL;
+    *out_desc = desc_;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE VolumeObject::LockBox(D3DLOCKED_BOX *l, const D3DBOX *b, DWORD f) {
+    return slot_ ? pe_vol_lock(*slot_, desc_, l, b, f) : E_OUTOFMEMORY;
+}
+
+HRESULT STDMETHODCALLTYPE VolumeObject::UnlockBox() {
+    return slot_ ? pe_vol_unlock(*slot_, desc_, dev_h_, tex_h_, mip_) : D3DERR_INVALIDCALL;
+}
+
+VolumeTextureObject::VolumeTextureObject(const TexInit &i) noexcept
+    : BaseTextureObject(), slots_(nullptr) {
+    init_tex(i, D3DRTYPE_VOLUMETEXTURE);
+    slots_ = static_cast<VolLockSlot *>(bs_wine_patron_calloc(levels_, sizeof(VolLockSlot)));
+}
+
+VolumeTextureObject::~VolumeTextureObject() noexcept {
+    pe_free_vol_slots(slots_, levels_);
+    release_tex();
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureObject::GetLevelDesc(UINT lvl, D3DVOLUME_DESC *desc) {
+    if (!desc || lvl >= levels_) return D3DERR_INVALIDCALL;
+    *desc = pe_make_vol_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl),
+                             pe_mip_dim(height_, lvl), pe_mip_dim(depth_, lvl));
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureObject::GetVolumeLevel(UINT lvl, IDirect3DVolume8 **out) {
+    if (!out || lvl >= levels_) return D3DERR_INVALIDCALL;
+    D3DVOLUME_DESC d = pe_make_vol_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl),
+                                        pe_mip_dim(height_, lvl), pe_mip_dim(depth_, lvl));
+    VolumeInit vi{dev_, static_cast<IDirect3DVolumeTexture8 *>(this), dev_h_, res_h_, lvl, d};
+    auto *vol = create_com<VolumeObject>(vi);
+    if (!vol) return E_OUTOFMEMORY;
+    *out = vol;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureObject::LockBox(UINT lvl, D3DLOCKED_BOX *l,
+                                                       const D3DBOX *b, DWORD f) {
+    if (!slots_ || lvl >= levels_) return D3DERR_INVALIDCALL;
+    D3DVOLUME_DESC d = pe_make_vol_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl),
+                                        pe_mip_dim(height_, lvl), pe_mip_dim(depth_, lvl));
+    return pe_vol_lock(slots_[lvl], d, l, b, f);
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureObject::UnlockBox(UINT lvl) {
+    if (!slots_ || lvl >= levels_) return D3DERR_INVALIDCALL;
+    D3DVOLUME_DESC d = pe_make_vol_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl),
+                                        pe_mip_dim(height_, lvl), pe_mip_dim(depth_, lvl));
+    return pe_vol_unlock(slots_[lvl], d, dev_h_, res_h_, lvl);
+}
+
+HRESULT STDMETHODCALLTYPE VolumeTextureObject::AddDirtyBox(const D3DBOX *) { return D3D_OK; }
+
 } // namespace d3d8::pe
