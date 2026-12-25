@@ -7,6 +7,7 @@
 #include "p_d3d8_device.hpp"
 #include "p_d3d8_resources.hpp"
 #include "p_d3d8_rpc.hpp"
+#include "p_d3d8_shaders.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
 #include "bs_forge_runtime_contract.h"
@@ -18,6 +19,7 @@ struct p_d3d8_ctx {
     bs_mem::Unique<d3d8::CapsOracle>  caps;
     bs_mem::Unique<d3d8::DeviceMgr>   devs;
     bs_mem::Unique<d3d8::ResourceMgr> res;
+    bs_mem::Unique<d3d8::ShaderMgr>   shaders;
     bs_mem::Unique<d3d8::RpcRouter>   rpc;
     p_d3d8_service_v1_t               pub_svc;
 };
@@ -55,7 +57,10 @@ void announce_active_patron(const bs_forge_window_service_v1_t *win) noexcept {
 }
 
 void on_dev_destroy(void *ctx, uint32_t dev_h) noexcept {
-    if (ctx) static_cast<d3d8::ResourceMgr *>(ctx)->destroy_device_resources(dev_h);
+    if (!ctx) return;
+    auto *h = static_cast<p_d3d8_ctx *>(ctx);
+    if (h->shaders) h->shaders->destroy_device_shaders(dev_h);
+    if (h->res) h->res->destroy_device_resources(dev_h);
 }
 
 int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
@@ -81,10 +86,15 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     d3d8::ResourceDeps res_deps{rsvc, bs_forge_lookup_frame_v1(svc), dsvc, ssvc, host->devs.get()};
     host->res = bs_mem::make_unique<d3d8::ResourceMgr>(res_deps);
     if (!host->res) return BS_FORGE_ERR_NOMEM;
-    host->devs->set_destroy_hook(&on_dev_destroy, host->res.get());
+
+    d3d8::ShaderDeps sh_deps{bs_forge_lookup_shader_v1(svc), ssvc, host->devs.get()};
+    host->shaders = bs_mem::make_unique<d3d8::ShaderMgr>(sh_deps);
+    if (!host->shaders) return BS_FORGE_ERR_NOMEM;
+    host->devs->set_destroy_hook(&on_dev_destroy, host.get());
 
     uint64_t vram = temper ? temper->win_gpu.effective_vram_bytes : 0ull;
-    d3d8::RpcDeps rpc_deps{vram, host->caps.get(), host->devs.get(), host->res.get()};
+    d3d8::RpcDeps rpc_deps{vram, host->caps.get(), host->devs.get(),
+                           host->res.get(), host->shaders.get()};
     host->rpc = bs_mem::make_unique<d3d8::RpcRouter>(rpc_deps);
     if (!host->rpc) return BS_FORGE_ERR_NOMEM;
 
