@@ -307,6 +307,53 @@ static int check_unbound_draw_and_sc_lifecycle(const bs_guest_rpc_service_v1_t *
     return 0;
 }
 
+static int check_pinned_rt_and_bb_readback(const bs_guest_rpc_service_v1_t *rpc,
+                                           uint32_t dev_h, uint32_t bb_h,
+                                           const p_d3d8_wire_pp_t *pp) {
+    p_d3d8_wire_handle_req_t dh = {dev_h, 0u};
+    p_d3d8_wire_status_rep_t st;
+    p_d3d8_wire_clear_req_t cl_bb = {0ull, dev_h, 0u, 1u, 0xFFFF1020u, 1.0f, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl_bb, sizeof(cl_bb), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) != 0) return 70;
+    p_d3d8_wire_tex_create_req_t tc = {
+        dev_h, P_D3D8_TEX_KIND_SURFACE, 16u, 16u, 1u, 1u, 1u,
+        P_D3D8_FMT_A8R8G8B8, P_D3D8_POOL_DEFAULT, 0u,
+    };
+    p_d3d8_wire_res_rep_t rt;
+    if (rpc_do(rpc, P_D3D8_OP_TEX_CREATE, &tc, sizeof(tc), &rt, sizeof(rt)) != 0 ||
+        rt.status != P_D3D8_OK) return 71;
+    p_d3d8_wire_rt_set_req_t rts = {dev_h, rt.handle, 0u, 1u};
+    p_d3d8_wire_handle_req_t rtd = {dev_h, rt.handle};
+    p_d3d8_wire_clear_req_t cl_rt = {0ull, dev_h, 0u, 1u, 0xFF00EE22u, 1.0f, 0u};
+    if (rpc_do(rpc, P_D3D8_OP_RT_SET, &rts, sizeof(rts), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_TEX_DESTROY, &rtd, sizeof(rtd), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl_rt, sizeof(cl_rt), &st, sizeof(st)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) != 0) return 72;
+    uint8_t rt_px[4] = {0u, 0u, 0u, 0u}, bb_px[4] = {0u, 0u, 0u, 0u};
+    p_d3d8_wire_readback_req_t rq_rt = {(uint64_t)(uintptr_t)rt_px, dev_h, 1u, 1u, 4u, 4u, 0u};
+    p_d3d8_wire_readback_req_t rq_bb = {(uint64_t)(uintptr_t)bb_px, dev_h, 1u, 1u, 4u, 4u, bb_h};
+    if (rpc_do(rpc, P_D3D8_OP_READBACK_RT, &rq_rt, sizeof(rq_rt), &st, sizeof(st)) != 0 ||
+        st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_READBACK_RT, &rq_bb, sizeof(rq_bb), &st, sizeof(st)) != 0 ||
+        st.status != P_D3D8_OK) return 73;
+    if (!near_u8(rt_px[0], 0x22, 2) || !near_u8(rt_px[1], 0xEE, 2) || !near_u8(rt_px[2], 0x00, 2) ||
+        !near_u8(bb_px[0], 0x20, 2) || !near_u8(bb_px[1], 0x10, 2) || !near_u8(bb_px[2], 0xFF, 2)) {
+        fprintf(stderr, "pinned RT/BB mismatch rt=(%u,%u,%u) bb=(%u,%u,%u)\n",
+                rt_px[0], rt_px[1], rt_px[2], bb_px[0], bb_px[1], bb_px[2]);
+        return 74;
+    }
+    p_d3d8_wire_dev_reset_req_t rreq;
+    memset(&rreq, 0, sizeof(rreq));
+    rreq.dev_h = dev_h;
+    rreq.pp = *pp;
+    p_d3d8_wire_dev_rep_t rrep;
+    if (rpc_do(rpc, P_D3D8_OP_DEV_RESET, &rreq, sizeof(rreq), &rrep, sizeof(rrep)) != 0 ||
+        rrep.status != P_D3D8_OK) return 75;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
     bs_host_create_info_t info;
@@ -349,6 +396,7 @@ int main(int argc, char **argv) {
     if (rc == 0) rc = check_3d_lit_tex_fan(rpc, dev.dev_h);
     if (rc == 0) rc = check_proc_and_patch(rpc, dev.dev_h);
     if (rc == 0) rc = check_unbound_draw_and_sc_lifecycle(rpc, dev.dev_h, &cr.pp);
+    if (rc == 0) rc = check_pinned_rt_and_bb_readback(rpc, dev.dev_h, dev.bb_h, &cr.pp);
     p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
     p_d3d8_wire_status_rep_t st;
     if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
