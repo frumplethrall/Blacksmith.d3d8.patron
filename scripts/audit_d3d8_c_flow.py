@@ -15,6 +15,10 @@ SWITCH_RE = re.compile(r"\bswitch\s*\(")
 ELIF_RE = re.compile(r"\belse\s+if\s*\(")
 CASE_RE = re.compile(r"\bcase\s+")
 C_BOOL_PARAM_RE = re.compile(r"\b(?:bool|_Bool|BOOL)\b")
+ACCESS_LBL_RE = re.compile(r"^(?:public|private|protected)\s*:\s*")
+CTOR_INIT_RE = re.compile(r"\)\s*(?<!:):(?!:)[\s\S]*$")
+CONTAINER_RE = re.compile(r"\b(?:namespace|extern|class|struct|union)\b")
+ENUM_RE = re.compile(r"\benum\b")
 
 
 def strip_c_noise(text: str) -> str:
@@ -80,7 +84,9 @@ def _check_sig_params(name: str, head: str, line_no: int) -> list[str]:
 def _fn_decl_before_brace(lines: list[str], line_idx: int, raw: str) -> str:
     prefix = lines[max(0, line_idx - 6):line_idx - 1] + [raw.split("{", 1)[0]]
     joined = "\n".join(prefix)
-    return joined.rsplit(";", 1)[-1].rsplit("}", 1)[-1].strip()
+    decl = joined.rsplit(";", 1)[-1].rsplit("}", 1)[-1].rsplit("{", 1)[-1].strip()
+    decl = ACCESS_LBL_RE.sub("", decl).strip()
+    return CTOR_INIT_RE.sub(")", decl).strip()
 
 
 def _is_fn_decl(decl: str) -> bool:
@@ -91,32 +97,42 @@ def _is_fn_decl(decl: str) -> bool:
     return not re.match(r"^(?:if|for|while|switch|catch)\b", decl)
 
 
+def _is_container_decl(decl: str) -> bool:
+    if not decl or "=" in decl or ENUM_RE.search(decl):
+        return False
+    return CONTAINER_RE.search(decl) is not None
+
+
 def check_functions(clean: str) -> list[str]:
     lines = clean.splitlines()
     out: list[str] = []
     depth = 0
-    ns = 0
+    scopes: list[int] = []
     name = ""
     start = 0
+    fn_depth = 0
     for i, raw in enumerate(lines, 1):
         opens = raw.count("{")
         closes = raw.count("}")
-        if opens > 0 and not name and depth == ns:
+        at_decl_scope = depth == 0 or (bool(scopes) and depth == scopes[-1])
+        if opens > 0 and not name and at_decl_scope:
             decl = _fn_decl_before_brace(lines, i, raw)
-            if re.search(r"\bnamespace\b|\bextern\b", decl) and "(" not in decl:
-                ns += opens
-            elif _is_fn_decl(decl):
-                m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$", decl)
+            if _is_fn_decl(decl):
+                m = re.search(r"(~?[A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$", decl)
                 name = m.group(1) if m else f"line_{i}"
                 start = i
+                fn_depth = depth
                 out.extend(_check_sig_params(name, decl, i))
+            elif _is_container_decl(decl):
+                scopes.append(depth + opens)
         depth += opens - closes
-        if name and depth <= ns:
+        if name and depth <= fn_depth:
             flen = i - start + 1
             if flen > MAX_FN_LINES:
                 out.append(f"fn>{MAX_FN_LINES}L: {name}() = {flen}L (L{start})")
             name = ""
-        ns = min(ns, max(0, depth))
+        while scopes and depth < scopes[-1]:
+            scopes.pop()
     return out
 
 
