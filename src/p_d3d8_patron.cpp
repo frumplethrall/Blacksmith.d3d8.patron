@@ -5,6 +5,7 @@
 #include "p_d3d8_contract.h"
 #include "p_d3d8_caps.hpp"
 #include "p_d3d8_device.hpp"
+#include "p_d3d8_resources.hpp"
 #include "p_d3d8_rpc.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
@@ -14,10 +15,11 @@
 #include <cstddef>
 
 struct p_d3d8_ctx {
-    bs_mem::Unique<d3d8::CapsOracle> caps;
-    bs_mem::Unique<d3d8::DeviceMgr>  devs;
-    bs_mem::Unique<d3d8::RpcRouter>  rpc;
-    p_d3d8_service_v1_t              pub_svc;
+    bs_mem::Unique<d3d8::CapsOracle>  caps;
+    bs_mem::Unique<d3d8::DeviceMgr>   devs;
+    bs_mem::Unique<d3d8::ResourceMgr> res;
+    bs_mem::Unique<d3d8::RpcRouter>   rpc;
+    p_d3d8_service_v1_t               pub_svc;
 };
 
 namespace {
@@ -52,6 +54,10 @@ void announce_active_patron(const bs_forge_window_service_v1_t *win) noexcept {
     }
 }
 
+void on_dev_destroy(void *ctx, uint32_t dev_h) noexcept {
+    if (ctx) static_cast<d3d8::ResourceMgr *>(ctx)->destroy_device_resources(dev_h);
+}
+
 int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (!svc || !out_ctx) return BS_FORGE_ERR_INVALID;
     auto host = bs_mem::make_unique<p_d3d8_ctx>();
@@ -65,15 +71,20 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     host->caps = bs_mem::make_unique<d3d8::CapsOracle>(caps_deps);
     if (!host->caps) return BS_FORGE_ERR_NOMEM;
 
-    d3d8::DeviceDeps dev_deps{
-        bs_forge_lookup_resource_v1(svc), bs_forge_lookup_display_v1(svc),
-        bs_forge_lookup_sync_v1(svc), win, host->caps.get(),
-    };
+    const bs_forge_resource_service_v1_t *rsvc = bs_forge_lookup_resource_v1(svc);
+    const bs_forge_display_service_v1_t *dsvc = bs_forge_lookup_display_v1(svc);
+    const bs_forge_sync_service_v1_t *ssvc = bs_forge_lookup_sync_v1(svc);
+    d3d8::DeviceDeps dev_deps{rsvc, dsvc, ssvc, win, host->caps.get()};
     host->devs = bs_mem::make_unique<d3d8::DeviceMgr>(dev_deps);
     if (!host->devs) return BS_FORGE_ERR_NOMEM;
 
+    d3d8::ResourceDeps res_deps{rsvc, bs_forge_lookup_frame_v1(svc), dsvc, ssvc, host->devs.get()};
+    host->res = bs_mem::make_unique<d3d8::ResourceMgr>(res_deps);
+    if (!host->res) return BS_FORGE_ERR_NOMEM;
+    host->devs->set_destroy_hook(&on_dev_destroy, host->res.get());
+
     uint64_t vram = temper ? temper->win_gpu.effective_vram_bytes : 0ull;
-    d3d8::RpcDeps rpc_deps{vram, host->caps.get(), host->devs.get()};
+    d3d8::RpcDeps rpc_deps{vram, host->caps.get(), host->devs.get(), host->res.get()};
     host->rpc = bs_mem::make_unique<d3d8::RpcRouter>(rpc_deps);
     if (!host->rpc) return BS_FORGE_ERR_NOMEM;
 

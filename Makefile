@@ -17,7 +17,8 @@ OBJ             := $(BUILD)/obj
 BUNDLE          := $(BUILD)/$(PATRON_NAME).patron
 BUNDLE_BIN      := $(BUNDLE)/Contents/MacOS/$(PATRON_NAME)
 
-HOST_CXX_SRCS := src/p_d3d8_caps.cpp src/p_d3d8_device.cpp src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
+HOST_CXX_SRCS := src/p_d3d8_caps.cpp src/p_d3d8_convert.cpp src/p_d3d8_device.cpp \
+                 src/p_d3d8_resources.cpp src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
 HOST_OBJS     := $(patsubst src/%.cpp,$(OBJ)/%.o,$(HOST_CXX_SRCS))
 ENTRY_OBJ     := $(OBJ)/p_entry_$(PATRON_NAME).o
 HOST_CXXFLAGS := $(BS_PATRON_CXXFLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -Iinclude -Isrc
