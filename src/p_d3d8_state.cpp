@@ -339,4 +339,95 @@ int StateMgr::light_enable(const p_d3d8_wire_rs_req_t &req, uint32_t &out_val) n
     return P_D3D8_OK;
 }
 
+int StateMgr::set_clip_plane(const p_d3d8_wire_clip_plane_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.index >= kClipMax) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    float *dst = st->clip_planes[req.index];
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+            sb->clip_mask |= static_cast<uint8_t>(1u << req.index);
+            dst = sb->clip_planes[req.index];
+        }
+    }
+    for (uint32_t i = 0u; i < 4u; ++i) dst[i] = req.plane[i];
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_clip_plane(uint32_t dev_h, uint32_t index, p_d3d8_wire_clip_plane_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(dev_h) || index >= kClipMax) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    out.dev_h = dev_h;
+    out.index = index;
+    for (uint32_t i = 0u; i < 4u; ++i) out.plane[i] = st->clip_planes[index][i];
+    return P_D3D8_OK;
+}
+
+int StateMgr::bind_tex(const p_d3d8_wire_tss_req_t &req, uint32_t &out_val) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h) || req.stage >= kMaxStages) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (req.type == 0u) {
+        out_val = st->tex_h[req.stage];
+        return P_D3D8_OK;
+    }
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+            sb->tex_mask |= static_cast<uint8_t>(1u << req.stage);
+            sb->tex_h[req.stage] = req.value;
+        }
+        return P_D3D8_OK;
+    }
+    st->tex_h[req.stage] = req.value;
+    out_val = req.value;
+    return P_D3D8_OK;
+}
+
+int StateMgr::set_stream(const p_d3d8_wire_stream_req_t &req, p_d3d8_wire_stream_req_t &out) noexcept {
+    LockGuard g(&lock_);
+    uint32_t idx = req.stream & 0x7FFFFFFFu;
+    if (!devs_ || !devs_->has_device(req.dev_h) || idx >= kMaxStages) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if ((req.stream & 0x80000000u) == 0u) {
+        if (st->recording_sb != 0u) {
+            if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+                sb->vb_mask |= static_cast<uint8_t>(1u << idx);
+                sb->vb_h[idx] = req.buf_h;
+                sb->vb_stride[idx] = req.stride;
+            }
+            return P_D3D8_OK;
+        }
+        st->vb_h[idx] = req.buf_h;
+        st->vb_stride[idx] = req.stride;
+    }
+    out = p_d3d8_wire_stream_req_t{req.dev_h, idx, st->vb_h[idx], st->vb_stride[idx]};
+    return P_D3D8_OK;
+}
+
+int StateMgr::set_indices(const p_d3d8_wire_stream_req_t &req, p_d3d8_wire_stream_req_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (req.stream == 0u) {
+        if (st->recording_sb != 0u) {
+            if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+                sb->has_ib = 1u;
+                sb->ib_h = req.buf_h;
+                sb->base_vtx = req.stride;
+            }
+            return P_D3D8_OK;
+        }
+        st->ib_h = req.buf_h;
+        st->base_vtx = req.stride;
+    }
+    out = p_d3d8_wire_stream_req_t{req.dev_h, 0u, st->ib_h, st->base_vtx};
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
