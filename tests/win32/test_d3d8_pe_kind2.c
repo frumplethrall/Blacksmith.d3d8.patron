@@ -216,7 +216,12 @@ static int test_kind3_com_surfaces(IDirect3D8 *d81) {
         (void)IDirect3DDevice8_TestCooperativeLevel(dev);
         (void)IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
         if (IDirect3DDevice8_GetBackBuffer(dev, 0u, D3DBACKBUFFER_TYPE_MONO, &bb) == D3D_OK && bb) {
+            RECT r1 = {0, 0, 1, 1};
+            D3DLOCKED_RECT blr;
             (void)IDirect3DSurface8_GetDesc(bb, &desc);
+            if (IDirect3DSurface8_LockRect(bb, &blr, &r1, D3DLOCK_READONLY) == D3D_OK) {
+                (void)IDirect3DSurface8_UnlockRect(bb);
+            }
             IDirect3DSurface8_Release(bb);
         }
         if (IDirect3DDevice8_CreateAdditionalSwapChain(dev, &pp, &sc) == D3D_OK && sc) {
