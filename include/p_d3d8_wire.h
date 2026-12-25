@@ -77,6 +77,17 @@ enum p_d3d8_wire_op {
     P_D3D8_OP_PALETTE_GET       = 38u,
     P_D3D8_OP_PALETTE_BIND      = 39u,
     P_D3D8_OP_RT_SET            = 40u,
+    P_D3D8_OP_VS_CREATE         = 45u,
+    P_D3D8_OP_VS_DESTROY        = 46u,
+    P_D3D8_OP_PS_CREATE         = 47u,
+    P_D3D8_OP_PS_DESTROY        = 48u,
+    P_D3D8_OP_VS_SET_CONST      = 49u,
+    P_D3D8_OP_VS_GET_CONST      = 50u,
+    P_D3D8_OP_PS_SET_CONST      = 51u,
+    P_D3D8_OP_PS_GET_CONST      = 52u,
+    P_D3D8_OP_VS_BIND           = 53u,
+    P_D3D8_OP_PS_BIND           = 54u,
+    P_D3D8_OP_SHADER_WARM       = 55u,
     P_D3D8_OP_MAX               = 100u
 };
 
@@ -362,6 +373,32 @@ typedef struct p_d3d8_wire_rt_set_req {
     uint32_t dev_h, rt_h, ds_h, flags;
 } p_d3d8_wire_rt_set_req_t;
 
+/* Group D (45..55): vs_1_1 & ps_1_1..1_4 shaders, constants, binding & AIR warm-up. */
+typedef struct p_d3d8_wire_vs_create_req {
+    uint64_t decl_ptr; /* qword 0: BS_WPB_PTR_MASK_IN(0u) */
+    uint64_t func_ptr; /* qword 1: BS_WPB_PTR_MASK_IN(1u), 0 for FFP+vdecl */
+    uint32_t dev_h, decl_dwords, func_dwords, usage;
+} p_d3d8_wire_vs_create_req_t;
+
+typedef struct p_d3d8_wire_ps_create_req {
+    uint64_t func_ptr; /* qword 0: BS_WPB_PTR_MASK_IN(0u) */
+    uint32_t dev_h, func_dwords, flags, reserved;
+} p_d3d8_wire_ps_create_req_t;
+
+typedef struct p_d3d8_wire_const_get_req {
+    uint32_t dev_h, start_reg, vec4_count, reserved;
+} p_d3d8_wire_const_get_req_t;
+
+typedef struct p_d3d8_wire_shader_const {
+    uint32_t dev_h, start_reg, vec4_count, reserved;
+    float    data[384]; /* Up to 96 float4 registers (vs_1_1 c0..c95 / ps_1_x c0..c7) */
+} p_d3d8_wire_shader_const_t;
+
+typedef struct p_d3d8_wire_shader_warm_req {
+    uint32_t dev_h, warm_kind, fvf, flags;
+    uint32_t light_count, stage_count, alpha_func, fog_mode;
+} p_d3d8_wire_shader_warm_req_t;
+
 static_assert(sizeof(p_d3d8_wire_ping_req_t) == 8u, "ping_req must be 8 bytes");
 static_assert(sizeof(p_d3d8_wire_ping_rep_t) == 32u, "ping_rep must be 32 bytes");
 static_assert(sizeof(p_d3d8_wire_noop_req_t) == 8u, "noop_req must be 8 bytes");
@@ -386,6 +423,11 @@ static_assert(sizeof(p_d3d8_wire_tex_upload_req_t) == 56u, "tex_upload_req must 
 static_assert(sizeof(p_d3d8_wire_tex_copy_req_t) == 56u, "tex_copy_req must be 56 bytes");
 static_assert(sizeof(p_d3d8_wire_palette_t) == 1040u, "palette must be 1040 bytes");
 static_assert(sizeof(p_d3d8_wire_rt_set_req_t) == 16u, "rt_set_req must be 16 bytes");
+static_assert(sizeof(p_d3d8_wire_vs_create_req_t) == 32u, "vs_create_req must be 32 bytes");
+static_assert(sizeof(p_d3d8_wire_ps_create_req_t) == 24u, "ps_create_req must be 24 bytes");
+static_assert(sizeof(p_d3d8_wire_const_get_req_t) == 16u, "const_get_req must be 16 bytes");
+static_assert(sizeof(p_d3d8_wire_shader_const_t) == 1552u, "shader_const must be 1552 bytes");
+static_assert(sizeof(p_d3d8_wire_shader_warm_req_t) == 32u, "shader_warm_req must be 32 bytes");
 
 #ifdef __cplusplus
 }
