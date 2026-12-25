@@ -67,7 +67,8 @@ public:
     void destroy_device_shaders(uint32_t dev_h) noexcept;
 
     int      ensure_util_libs() noexcept;
-    int      ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept;
+    int      ensure_ffp_pair(const FfpKey &key, const VtxDeclLayout *custom_decl,
+                             LibPair &out) noexcept;
     uint32_t active_vs_handle(uint32_t dev_h) noexcept;
     int      resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
                                   ResolvedShaders &out) noexcept;

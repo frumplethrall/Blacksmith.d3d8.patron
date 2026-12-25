@@ -96,6 +96,10 @@ bool bind_argbuf_45(const DrawDeps &d, DrawImpl &im,
             if (n > 0u) im.tongs_upload(d, pal.data(), n * 64u, pal_b, pal_o);
         }
     }
+    if (!BS_BUF_ID_IS_VALID(pal_b)) {
+        pal_b = vsu_b;
+        pal_o = vsu_o + static_cast<uint32_t>(offsetof(FfpVsUniforms, wv));
+    }
     uint32_t arg_off = 0u, ridx = 0u, epoch = 0u;
     if (im.bind_vt.stream_alloc(im.tongs_stream, kArgBufBytes, &arg_off, &ridx, &epoch) != 0)
         return false;
@@ -179,7 +183,9 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     if (ov.vtx0_stride > 0u) ds.vs_u.stream_strides[0] = ov.vtx0_stride;
     ResolvedShaders sh{};
     if (d.shaders->resolve_draw_shaders(ctx.dev_h, ds.ffp_key, sh) != P_D3D8_OK) return false;
-    if (!has_vertex_source(d, ctx.dev_h, ds, ov, sh.is_custom_vs)) return false;
+    if (!has_vertex_source(d, ctx.dev_h, ds, ov, sh.is_custom_vs || (sh.active_vs & 1u) != 0u)) {
+        return false;
+    }
     PsoKey pk{sh.vs_lib.raw, sh.fs_lib.raw, t.color_fmt, t.depth_fmt, 1u,
               ds.blend_enable, ds.blend_factors, ds.write_mask, kPrimTbl[prim_type].topo_flag};
     if (ds.ffp_key.alpha_test_en) pk.pso_flags |= BS_CORE_PSO_FLAG_FS_DISCARD;

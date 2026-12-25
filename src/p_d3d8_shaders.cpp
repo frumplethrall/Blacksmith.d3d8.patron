@@ -318,7 +318,8 @@ bool ffp_key_eq(const FfpKey &a, const FfpKey &b) noexcept {
 
 } // namespace
 
-int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
+int ShaderMgr::ensure_ffp_pair(const FfpKey &key, const VtxDeclLayout *custom_decl,
+                               LibPair &out) noexcept {
     out = {};
     if (!impl_) return P_D3D8_ERR_INVALID;
     uint64_t h = hash_ffp_key(key);
@@ -332,7 +333,7 @@ int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
         }
     }
     AirPair pair;
-    int rc = kit_.compile_ffp_pair(key, nullptr, pair);
+    int rc = kit_.compile_ffp_pair(key, custom_decl, pair);
     if (rc != P_D3D8_OK) return rc;
     bs_lib_id vl = submit_air_lib(pair.vs_air);
     bs_lib_id fl = submit_air_lib(pair.fs_air);
@@ -393,7 +394,7 @@ int ShaderMgr::warm_shaders(const p_d3d8_wire_shader_warm_req_t &req,
             key.stages[s].tex_coord_idx = static_cast<uint8_t>(s);
         }
         LibPair pair{};
-        int rc = ensure_ffp_pair(key, pair);
+        int rc = ensure_ffp_pair(key, nullptr, pair);
         out.status = rc;
         out.value = (rc == P_D3D8_OK) ? 2u : 0u;
         return rc;

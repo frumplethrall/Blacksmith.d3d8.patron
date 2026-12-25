@@ -21,6 +21,9 @@ int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
     if (!impl_ || !devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
     bs_lib_id custom_vs{};
     bs_lib_id custom_ps{};
+    VtxDeclLayout custom_decl;
+    bs_mem::zero_obj(custom_decl);
+    bool has_custom_decl = false;
     {
         LockGuard g(&lock_);
         const DevShaderBank *b = impl_->find_bank(dev_h);
@@ -32,8 +35,10 @@ int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
             if ((b->active_vs & 1u) != 0u) {
                 for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) {
                     const VsSlot *s = impl_->vs_slots[i].get();
-                    if (s && s->dev_h == dev_h && s->handle == b->active_vs && s->has_func) {
-                        custom_vs = s->lib;
+                    if (s && s->dev_h == dev_h && s->handle == b->active_vs) {
+                        bs_mem::copy_obj(custom_decl, s->decl);
+                        has_custom_decl = true;
+                        if (s->has_func) custom_vs = s->lib;
                         break;
                     }
                 }
@@ -52,7 +57,7 @@ int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
     bool need_ffp = !BS_LIB_ID_IS_VALID(custom_vs) || !BS_LIB_ID_IS_VALID(custom_ps);
     LibPair ffp{};
     if (need_ffp) {
-        int rc = ensure_ffp_pair(ffp_key, ffp);
+        int rc = ensure_ffp_pair(ffp_key, has_custom_decl ? &custom_decl : nullptr, ffp);
         if (rc != P_D3D8_OK) return rc;
     }
     if (BS_LIB_ID_IS_VALID(custom_vs)) {
