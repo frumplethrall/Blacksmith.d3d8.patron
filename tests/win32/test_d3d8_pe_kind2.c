@@ -129,6 +129,67 @@ static void test_kind5_com_shaders(IDirect3DDevice8 *dev) {
     }
 }
 
+static void test_kind6_com_state_and_draw(IDirect3DDevice8 *dev) {
+    D3DMATRIX id = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    D3DVIEWPORT8 vp = {0u, 0u, 64u, 64u, 0.0f, 1.0f};
+    D3DMATERIAL8 mat;
+    D3DLIGHT8 lt;
+    D3DCLIPSTATUS8 cs = {0u, 0xFFFFFFFFu};
+    float cp[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+    DWORD val = 0u, sb = 0u, passes = 0u;
+    WINBOOL en = FALSE;
+    ZeroMemory(&mat, sizeof(mat));
+    ZeroMemory(&lt, sizeof(lt));
+    lt.Type = D3DLIGHT_DIRECTIONAL;
+    lt.Direction.z = 1.0f;
+    (void)IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, &id);
+    (void)IDirect3DDevice8_MultiplyTransform(dev, D3DTS_WORLD, &id);
+    (void)IDirect3DDevice8_GetTransform(dev, D3DTS_WORLD, &id);
+    (void)IDirect3DDevice8_SetViewport(dev, &vp);
+    (void)IDirect3DDevice8_GetViewport(dev, &vp);
+    (void)IDirect3DDevice8_SetMaterial(dev, &mat);
+    (void)IDirect3DDevice8_GetMaterial(dev, &mat);
+    (void)IDirect3DDevice8_SetLight(dev, 0u, &lt);
+    (void)IDirect3DDevice8_GetLight(dev, 0u, &lt);
+    (void)IDirect3DDevice8_LightEnable(dev, 0u, TRUE);
+    (void)IDirect3DDevice8_GetLightEnable(dev, 0u, &en);
+    (void)IDirect3DDevice8_SetClipPlane(dev, 0u, cp);
+    (void)IDirect3DDevice8_GetClipPlane(dev, 0u, cp);
+    (void)IDirect3DDevice8_SetClipStatus(dev, &cs);
+    (void)IDirect3DDevice8_GetClipStatus(dev, &cs);
+    (void)IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE);
+    (void)IDirect3DDevice8_GetRenderState(dev, D3DRS_CULLMODE, &val);
+    (void)IDirect3DDevice8_SetTextureStageState(dev, 0u, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    (void)IDirect3DDevice8_GetTextureStageState(dev, 0u, D3DTSS_COLOROP, &val);
+    (void)IDirect3DDevice8_SetTexture(dev, 0u, NULL);
+    (void)IDirect3DDevice8_ValidateDevice(dev, &passes);
+    (void)IDirect3DDevice8_GetInfo(dev, 0u, &val, sizeof(val));
+    if (IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &sb) == D3D_OK && sb) {
+        (void)IDirect3DDevice8_CaptureStateBlock(dev, sb);
+        (void)IDirect3DDevice8_ApplyStateBlock(dev, sb);
+        (void)IDirect3DDevice8_DeleteStateBlock(dev, sb);
+    }
+    if (IDirect3DDevice8_BeginStateBlock(dev) == D3D_OK &&
+        IDirect3DDevice8_EndStateBlock(dev, &sb) == D3D_OK && sb) {
+        (void)IDirect3DDevice8_DeleteStateBlock(dev, sb);
+    }
+    (void)IDirect3DDevice8_BeginScene(dev);
+    (void)IDirect3DDevice8_Clear(dev, 0u, NULL, D3DCLEAR_TARGET, 0xFF000000u, 1.0f, 0u);
+    (void)IDirect3DDevice8_SetStreamSource(dev, 0u, NULL, 0u);
+    (void)IDirect3DDevice8_SetIndices(dev, NULL, 0u);
+    (void)IDirect3DDevice8_DrawPrimitive(dev, D3DPT_TRIANGLELIST, 0u, 1u);
+    (void)IDirect3DDevice8_DrawIndexedPrimitive(dev, D3DPT_TRIANGLEFAN, 0u, 4u, 0u, 2u);
+    float upv[12] = {0, 0, 0.5f, 1, 1, 0, 0.5f, 1, 0, 1, 0.5f, 1};
+    WORD upi[3] = {0, 1, 2};
+    (void)IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLELIST, 1u, upv, 16u);
+    (void)IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0u, 3u, 1u,
+                                                  upi, D3DFMT_INDEX16, upv, 16u);
+    (void)IDirect3DDevice8_DrawRectPatch(dev, 1u, cp, NULL);
+    (void)IDirect3DDevice8_DrawTriPatch(dev, 2u, cp, NULL);
+    (void)IDirect3DDevice8_DeletePatch(dev, 1u);
+    (void)IDirect3DDevice8_EndScene(dev);
+}
+
 static int test_kind3_com_surfaces(IDirect3D8 *d81) {
     D3DCAPS8 caps;
     D3DDISPLAYMODE mode;
@@ -164,6 +225,7 @@ static int test_kind3_com_surfaces(IDirect3D8 *d81) {
         IDirect3DDevice8_SetGammaRamp(dev, 0u, &ramp);
         test_kind4_com_resources(dev);
         test_kind5_com_shaders(dev);
+        test_kind6_com_state_and_draw(dev);
         (void)IDirect3DDevice8_Reset(dev, &pp);
         IDirect3DDevice8_Release(dev);
     }
