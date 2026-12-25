@@ -11,14 +11,21 @@ Clean-slate Direct3D 8.0 / 8.1 translation Patron built in **freestanding C++20*
 3. **`src/`** — Small encapsulated C++20 host managers (O(1) table-driven RPC router, Temper caps, `constexpr` format/state/state-block tables, RAII Bellows resource and UMA pools via `bs_bellows_mem_cpp.hpp`, Tongs bindings, PSO cache, Anvil draw and present) calling Forge doorways only.
 4. **`kit_d3d8/`** — Table-driven C++20 lowering of Direct3D 8 fixed-function and shader model `vs_1_1` / `ps_1_1`–`ps_1_4` straight to Blacksmith Smelter AIR (zero `.metal` files, zero GPU bytecode interpreter).
 
-## How to Use (Audit & Test)
+## How to Use (Build, Audit & Test)
 
-Run zero-tolerance structural audits before tests (enforces C/C++ method/function/switch/else-if caps, Bellows-only memory with zero global `new`/`delete`/STL heap/exceptions/RTTI, `scripts/*.py` hygiene, compiled arm64/PE `.o` symbol checks, final `.patron` bundle/PE/codesign/manifest gates, banned files, and version alignment):
+Run zero-tolerance structural audits before tests (builds `build/d3d8.patron` + `build/wine/i386/d3d8.dll`, enforces C/C++ method/function/switch/else-if caps, Bellows-only memory with zero global `new`/`delete`/STL heap/exceptions/RTTI, `scripts/*.py` hygiene, compiled arm64/PE `.o` symbol checks, final `.patron` bundle/PE/codesign/manifest gates, banned files, and version alignment):
 
 ```sh
-make audit
-make test
+make          # build build/d3d8.patron (MH_BUNDLE + i386 wine/d3d8.dll)
+make audit    # run full C23 header, C++20/Python, object, bundle, PE & codesign audit
+make test     # run audit self-tests, live Metal 4 host RPC/batch test, and i386 PE link test
+make install  # install audited bundle into ~/Library/Application Support/Blacksmith/Patrons/
 ```
+
+### Kind 2 Modules Active Now
+- **`include/p_d3d8_wire.h` / `include/p_d3d8_contract.h`** — Sealed pure-C23 fixed-layout POD wire structs (`P_D3D8_OP_PING`, `P_D3D8_OP_BATCH_NOOP`, DX8.0 `120` & DX8.1 `220` tokens) and `"d3d8.v1"` Patron service contract.
+- **`src/p_d3d8_raii.hpp`, `src/p_d3d8_rpc.{hpp,cpp}`, `src/p_d3d8_patron.cpp`** — Freestanding C++20 Bellows RAII lock guard, O(1) `constexpr` RPC dispatch table with 8-byte-aligned batch stream execution, and Forge `"driver.d3d8"` + `"guest.rpc.d3d8"` capability registration.
+- **`wine/d3d8_pe/`** — Freestanding C++20 32-bit `d3d8.dll` COM base (`ComObject<Iface, Derived>`), direct SDK Wine/Display bridge (`DllMain`, `DisplayHook`), `IDirect3D8` COM shell, and official DirectX 8.0/8.1 exports (`Direct3DCreate8`, `ValidateVertexShader`, `ValidatePixelShader`, `DebugSetMute`).
 
 ## Box Documentation Rules
 
