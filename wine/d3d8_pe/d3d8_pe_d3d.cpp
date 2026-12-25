@@ -1,13 +1,22 @@
 /*
  * d3d8.patron/wine/d3d8_pe/d3d8_pe_d3d.cpp
- * Freestanding C++20 IDirect3D8 COM method implementations (Kind 2 shell).
+ * Freestanding C++20 IDirect3D8 COM methods wired to Kind 3 Guest RPC.
  */
 #include "d3d8_pe_d3d.hpp"
 
-#include "d3d8_pe_bridge.hpp"
-#include "p_d3d8_wire.h"
+#include "d3d8_pe_conv.hpp"
+#include "d3d8_pe_device.hpp"
 
 namespace d3d8::pe {
+namespace {
+
+void copy_bytes(void *dst, const void *src, size_t n) noexcept {
+    auto *d = static_cast<volatile uint8_t *>(dst);
+    const auto *s = static_cast<const uint8_t *>(src);
+    for (size_t i = 0u; i < n; ++i) d[i] = s[i];
+}
+
+} // namespace
 
 D3D8Object::D3D8Object(uint32_t sdk_version) noexcept : sdk_version_(sdk_version) {}
 
@@ -17,35 +26,64 @@ HRESULT STDMETHODCALLTYPE D3D8Object::RegisterSoftwareDevice(void *init_fn) {
 
 UINT STDMETHODCALLTYPE D3D8Object::GetAdapterCount() {
     p_d3d8_wire_ping_req_t req{sdk_version_, 0xD3D80001u};
-    p_d3d8_wire_ping_rep_t rep{};
-    uint32_t out_len = 0u;
-    BridgeCall call{P_D3D8_OP_PING, &req, static_cast<uint32_t>(sizeof(req)),
-                    &rep, static_cast<uint32_t>(sizeof(rep)), &out_len, 0u};
-    (void)bridge_call(call);
+    p_d3d8_wire_ping_rep_t rep;
+    (void)rpc_call(P_D3D8_OP_PING, req, rep);
     return 1u;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Object::GetAdapterIdentifier(UINT adapter, DWORD,
                                                            D3DADAPTER_IDENTIFIER8 *out_id) {
     if (adapter != D3DADAPTER_DEFAULT || !out_id) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_mode_req_t req{adapter, 0u};
+    p_d3d8_wire_adapter_id_rep_t rep;
+    if (!rpc_call(P_D3D8_OP_GET_ADAPTER_ID, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
     bs_wine_patron_zero(out_id, sizeof(*out_id));
-    return D3DERR_NOTAVAILABLE;
+    copy_bytes(out_id->Driver, rep.driver, sizeof(rep.driver));
+    copy_bytes(out_id->Description, rep.description, sizeof(rep.description));
+    out_id->DriverVersion.QuadPart = static_cast<LONGLONG>(rep.driver_version);
+    out_id->VendorId = rep.vendor_id;
+    out_id->DeviceId = rep.device_id;
+    out_id->SubSysId = rep.subsys_id;
+    out_id->Revision = rep.revision;
+    copy_bytes(&out_id->DeviceIdentifier, rep.dev_guid, sizeof(rep.dev_guid));
+    out_id->WHQLLevel = rep.whql_level;
+    return D3D_OK;
 }
 
 UINT STDMETHODCALLTYPE D3D8Object::GetAdapterModeCount(UINT adapter) {
-    return (adapter == D3DADAPTER_DEFAULT) ? 0u : 0u;
+    if (adapter != D3DADAPTER_DEFAULT) return 0u;
+    p_d3d8_wire_mode_req_t req{adapter, 0u};
+    p_d3d8_wire_status_rep_t rep{};
+    return rpc_call(P_D3D8_OP_GET_MODE_COUNT, req, rep) ? rep.value : 0u;
 }
 
-HRESULT STDMETHODCALLTYPE D3D8Object::EnumAdapterModes(UINT adapter, UINT,
+HRESULT STDMETHODCALLTYPE D3D8Object::EnumAdapterModes(UINT adapter, UINT mode,
                                                        D3DDISPLAYMODE *out_mode) {
     if (adapter != D3DADAPTER_DEFAULT || !out_mode) return D3DERR_INVALIDCALL;
-    return D3DERR_INVALIDCALL;
+    p_d3d8_wire_mode_req_t req{adapter, mode};
+    p_d3d8_wire_mode_rep_t rep;
+    if (!rpc_call(P_D3D8_OP_ENUM_MODE, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    out_mode->Width = rep.mode.width;
+    out_mode->Height = rep.mode.height;
+    out_mode->RefreshRate = rep.mode.refresh_hz;
+    out_mode->Format = static_cast<D3DFORMAT>(rep.mode.format);
+    return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Object::GetAdapterDisplayMode(UINT adapter,
                                                             D3DDISPLAYMODE *out_mode) {
     if (adapter != D3DADAPTER_DEFAULT || !out_mode) return D3DERR_INVALIDCALL;
-    return D3DERR_NOTAVAILABLE;
+    p_d3d8_wire_mode_req_t req{adapter, 0u};
+    p_d3d8_wire_mode_rep_t rep;
+    if (!rpc_call(P_D3D8_OP_GET_CUR_MODE, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    out_mode->Width = rep.mode.width;
+    out_mode->Height = rep.mode.height;
+    out_mode->RefreshRate = rep.mode.refresh_hz;
+    out_mode->Format = static_cast<D3DFORMAT>(rep.mode.format);
+    return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D8Object::CheckDeviceType(UINT adapter, D3DDEVTYPE, D3DFORMAT,
