@@ -111,4 +111,87 @@ void ps_write_dst(PsState &s, uint32_t tok, ValueId val, bool defer) noexcept {
     }
 }
 
+ValueId ps_sample_stage(PsState &s, uint32_t stage, ValueId coord, uint32_t tex_kind) noexcept {
+    if (stage >= kMaxStages) return s.m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
+    ValueId smp = ab_load_smp(s.m, s.b, s.ab, kAbSamplerBase + stage);
+    ValueId none{};
+    if (tex_kind == P_D3D8_TEX_KIND_CUBE) {
+        ValueId tex = ab_load_texcube(s.m, s.b, s.ab, kAbTexCubeBase + stage);
+        return s.b.sample_cube(tex, smp, v4_xyz(s.b, coord), none, none);
+    }
+    if (tex_kind == P_D3D8_TEX_KIND_VOLUME) {
+        ValueId tex = ab_load_tex3d(s.m, s.b, s.ab, kAbTex3dBase + stage);
+        return s.b.sample_3d(tex, smp, v4_xyz(s.b, coord), none, none);
+    }
+    ValueId tex = ab_load_tex2d(s.m, s.b, s.ab, kAbTex2dBase + stage);
+    return s.b.sample_2d_ext(tex, smp, v4_xy(s.b, coord), none, false, none, none);
+}
+
+using PsAluFn = ValueId (*)(PsState &, const PsInst &) noexcept;
+
+ValueId ps_mov(PsState &s, const PsInst &in) noexcept { return ps_read_src(s, in.src[0]); }
+template <Op K>
+ValueId ps_bin(PsState &s, const PsInst &in) noexcept {
+    return s.b.binop(K, ps_read_src(s, in.src[0]), ps_read_src(s, in.src[1]));
+}
+ValueId ps_mad(PsState &s, const PsInst &in) noexcept {
+    ValueId p = s.b.binop(Op::FMul, ps_read_src(s, in.src[0]), ps_read_src(s, in.src[1]));
+    return s.b.binop(Op::FAdd, p, ps_read_src(s, in.src[2]));
+}
+template <uint32_t N>
+ValueId ps_dot(PsState &s, const PsInst &in) noexcept {
+    return splat_scalar(s.m, s.b, emit_fdot(s.m, s.b, ps_read_src(s, in.src[0]),
+                                            ps_read_src(s, in.src[1]), N), 4u);
+}
+ValueId ps_lrp(PsState &s, const PsInst &in) noexcept {
+    return mix_v4(s.m, s.b, ps_read_src(s, in.src[2]), ps_read_src(s, in.src[1]),
+                  ps_read_src(s, in.src[0]));
+}
+template <FCmpPred P, int ThreshHalf>
+ValueId ps_sel(PsState &s, const PsInst &in) noexcept {
+    ValueId a = ps_read_src(s, in.src[0]), t = ps_read_src(s, in.src[1]), f = ps_read_src(s, in.src[2]);
+    ValueId thr = s.m.c_float(ThreshHalf ? 0.5f : 0.0f);
+    ValueId out = s.m.c_undef(s.m.ty_f4());
+    for (uint32_t c = 0u; c < 4u; ++c) {
+        ValueId cond = s.b.fcmp(P, s.b.extract_elt(a, c), thr);
+        out = s.b.insert_elt(out, s.b.select(cond, s.b.extract_elt(t, c), s.b.extract_elt(f, c)), c);
+    }
+    return out;
+}
+ValueId ps_bem(PsState &s, const PsInst &in) noexcept {
+    uint32_t st = (in.dst & 0x7FFu) % kMaxStages;
+    int32_t off = static_cast<int32_t>(offsetof(FfpFsUniforms, bump_mat) + st * 16u);
+    ValueId bm = emit_buf_load(s.m, s.b, s.fs_u, 2u, s.m.c_i32(off), s.m.ty_f4(), 16u);
+    ValueId a = ps_read_src(s, in.src[0]), d = ps_read_src(s, in.src[1]);
+    ValueId du = s.b.extract_elt(d, 0u), dv = s.b.extract_elt(d, 1u);
+    ValueId u = s.b.binop(Op::FAdd, s.b.extract_elt(a, 0u),
+                          s.b.binop(Op::FAdd, s.b.binop(Op::FMul, s.b.extract_elt(bm, 0u), du),
+                                    s.b.binop(Op::FMul, s.b.extract_elt(bm, 2u), dv)));
+    ValueId v = s.b.binop(Op::FAdd, s.b.extract_elt(a, 1u),
+                          s.b.binop(Op::FAdd, s.b.binop(Op::FMul, s.b.extract_elt(bm, 1u), du),
+                                    s.b.binop(Op::FMul, s.b.extract_elt(bm, 3u), dv)));
+    return s.b.make_f4(u, v, s.b.extract_elt(a, 2u), s.b.extract_elt(a, 3u));
+}
+
+struct PsAluEntry {
+    uint16_t op;
+    uint8_t  has_dst, num_src;
+    PsAluFn  fn;
+};
+
+constexpr std::array<PsAluEntry, 12> kPsAluOps = {{
+    {0u, 0u, 0u, nullptr}, {1u, 1u, 1u, &ps_mov}, {2u, 1u, 2u, &ps_bin<Op::FAdd>},
+    {3u, 1u, 2u, &ps_bin<Op::FSub>}, {4u, 1u, 3u, &ps_mad}, {5u, 1u, 2u, &ps_bin<Op::FMul>},
+    {8u, 1u, 2u, &ps_dot<3u>}, {9u, 1u, 2u, &ps_dot<4u>}, {18u, 1u, 3u, &ps_lrp},
+    {80u, 1u, 3u, &ps_sel<FCmpPred::OGt, 1>}, {88u, 1u, 3u, &ps_sel<FCmpPred::OGe, 0>},
+    {89u, 1u, 2u, &ps_bem},
+}};
+
+const PsAluEntry *find_ps_alu(uint32_t op) noexcept {
+    for (const auto &e : kPsAluOps) {
+        if (e.op == op) return &e;
+    }
+    return nullptr;
+}
+
 } // namespace d3d8::kit
