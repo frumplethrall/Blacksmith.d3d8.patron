@@ -194,4 +194,105 @@ const PsAluEntry *find_ps_alu(uint32_t op) noexcept {
     return nullptr;
 }
 
+bool ps_scan_uses_depth(const uint32_t *func, uint32_t dwords, uint32_t minor) noexcept {
+    uint32_t i = 1u;
+    while (i < dwords) {
+        uint32_t op = func[i] & 0xFFFFu;
+        if (op == 0xFFFFu) return false;
+        if (op == 0xFFFEu) {
+            i += 1u + ((func[i] >> 16u) & 0x7FFFu);
+            continue;
+        }
+        if (op == 0xFFFDu) {
+            ++i;
+            continue;
+        }
+        if (op == 81u) {
+            i += 6u;
+            continue;
+        }
+        if (op == 84u || op == 87u) return true;
+        uint8_t hd = 0u, ns = 0u;
+        if (const PsAluEntry *a = find_ps_alu(op)) {
+            hd = a->has_dst;
+            ns = a->num_src;
+        } else if (!ps_tex_op_arity(op, minor, hd, ns)) {
+            return false;
+        }
+        i += 1u + hd + ns;
+    }
+    return false;
+}
+
+bool peek_coissue(const uint32_t *func, uint32_t dwords, uint32_t n) noexcept {
+    while (n < dwords && (func[n] & 0xFFFFu) == 0xFFFEu) {
+        n += 1u + ((func[n] >> 16u) & 0x7FFFu);
+    }
+    return n < dwords && (func[n] & 0x40000000u) != 0u;
+}
+
+bool handle_ps_def(PsState &s, const uint32_t *func, uint32_t dwords, uint32_t &i) noexcept {
+    if (i + 6u > dwords) return false;
+    uint32_t reg = func[i + 1u] & 0x7FFu;
+    if (reg >= 8u) return false;
+    s.c_def[reg] = s.m.c_f4(__builtin_bit_cast(float, func[i + 2u]),
+                            __builtin_bit_cast(float, func[i + 3u]),
+                            __builtin_bit_cast(float, func[i + 4u]),
+                            __builtin_bit_cast(float, func[i + 5u]));
+    s.has_def[reg] = true;
+    i += 6u;
+    return true;
+}
+
+bool run_ps_stream(PsState &s, const uint32_t *func, uint32_t dwords, const FfpKey &tail) noexcept {
+    uint32_t i = 1u;
+    while (i < dwords) {
+        uint32_t tok = func[i];
+        uint32_t op = tok & 0xFFFFu;
+        if (op == 0xFFFFu) {
+            ps_flush_pending(s);
+            return true;
+        }
+        if (op == 0xFFFEu) {
+            i += 1u + ((tok >> 16u) & 0x7FFFu);
+            continue;
+        }
+        if (op == 0xFFFDu) {
+            if (s.ver_minor < 4u || s.in_phase2) return false;
+            ps_flush_pending(s);
+            s.in_phase2 = true;
+            ++i;
+            continue;
+        }
+        if (op == 81u) {
+            if (!handle_ps_def(s, func, dwords, i)) return false;
+            continue;
+        }
+        uint8_t hd = 0u, ns = 0u;
+        const PsAluEntry *alu = find_ps_alu(op);
+        if (alu) {
+            hd = alu->has_dst;
+            ns = alu->num_src;
+        } else if (!ps_tex_op_arity(op, s.ver_minor, hd, ns)) {
+            return false;
+        }
+        uint32_t next_i = i + 1u + hd + ns;
+        if (next_i > dwords) return false;
+        PsInst in{op, hd ? func[i + 1u] : 0u, {0u, 0u, 0u}, (tok & 0x40000000u) != 0u};
+        for (uint32_t k = 0u; k < ns; ++k) in.src[k] = func[i + 1u + hd + k];
+        if (!in.coissue) ps_flush_pending(s);
+        if (alu) {
+            if (alu->fn) {
+                ValueId res = alu->fn(s, in);
+                if (in.coissue) ps_flush_pending(s);
+                ps_write_dst(s, in.dst, res, !in.coissue && peek_coissue(func, dwords, next_i));
+            }
+        } else if (!ps_try_tex_op(s, in, tail)) {
+            return false;
+        }
+        i = next_i;
+    }
+    return false;
+}
+
 } // namespace d3d8::kit
