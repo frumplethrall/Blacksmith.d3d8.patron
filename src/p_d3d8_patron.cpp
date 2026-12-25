@@ -52,6 +52,17 @@ int register_cap(const bs_forge_services_v1_t *svc, uint32_t domain, const char 
     return svc->register_capability(svc->host_ctx, svc->self_service_id, &desc);
 }
 
+bs_forge_services_v1_t copy_forge_services(const bs_forge_services_v1_t *svc) noexcept {
+    bs_forge_services_v1_t out{};
+    bs_mem::zero_obj(out);
+    if (svc && svc->size > 0u) {
+        uint32_t n = svc->size < static_cast<uint32_t>(sizeof(out))
+            ? svc->size : static_cast<uint32_t>(sizeof(out));
+        bs_mem_copy(nullptr, &out, sizeof(out), svc, n);
+    }
+    return out;
+}
+
 void announce_active_patron(const bs_forge_window_service_v1_t *win) noexcept {
     constexpr size_t kMinSz = offsetof(bs_forge_window_service_v1_t, set_active_patron) +
                               sizeof(win->set_active_patron);
@@ -108,8 +119,8 @@ int d3d8_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     host->state = bs_mem::make_unique<d3d8::StateMgr>(st_deps);
     if (!host->state) return BS_FORGE_ERR_NOMEM;
 
-    d3d8::DrawDeps dr_deps{svc, bs_forge_lookup_pso_v1(svc), fsvc, rsvc, dsvc, ssvc,
-                           host->devs.get(), host->res.get(), host->shaders.get(),
+    d3d8::DrawDeps dr_deps{copy_forge_services(svc), bs_forge_lookup_pso_v1(svc), fsvc, rsvc,
+                           dsvc, ssvc, host->devs.get(), host->res.get(), host->shaders.get(),
                            host->state.get()};
     host->draw = bs_mem::make_unique<d3d8::DrawEngine>(dr_deps);
     if (!host->draw) return BS_FORGE_ERR_NOMEM;

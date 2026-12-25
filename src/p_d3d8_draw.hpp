@@ -28,7 +28,7 @@ class StateMgr;
 struct DrawImpl;
 
 struct DrawDeps {
-    const bs_forge_services_v1_t         *forge_svc;
+    bs_forge_services_v1_t                forge_svc;
     const bs_forge_pso_service_v1_t      *pso_svc;
     const bs_forge_frame_service_v1_t    *frame_svc;
     const bs_forge_resource_service_v1_t *res_svc;
