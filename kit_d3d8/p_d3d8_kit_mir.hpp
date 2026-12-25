@@ -92,5 +92,93 @@ inline ParamMeta pm_smp(uint32_t loc, const char *aname) noexcept {
     return pm;
 }
 
+inline ParamMeta pm_frag_in(const char *sem, const char *tname, const char *aname,
+                            Interp interp = Interp::Perspective) noexcept {
+    ParamMeta pm;
+    pm.kind = ParamKind::FragmentInput;
+    pm.interp = interp;
+    pm.semantic = sem;
+    pm.type_name = tname;
+    pm.arg_name = aname;
+    return pm;
+}
+
+inline OutputMeta om_pos() noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::Position;
+    om.invariant = true;
+    om.type_name = "float4";
+    om.arg_name = "pos";
+    return om;
+}
+
+inline OutputMeta om_psize() noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::PointSize;
+    om.type_name = "float";
+    om.arg_name = "psize";
+    return om;
+}
+
+inline OutputMeta om_clip_dist(uint32_t count) noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::ClipDistance;
+    om.index = count;
+    om.type_name = "float";
+    om.arg_name = "clip";
+    return om;
+}
+
+inline OutputMeta om_vout(const char *sem, const char *tname, const char *aname) noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::VertexOutput;
+    om.semantic = sem;
+    om.type_name = tname;
+    om.arg_name = aname;
+    return om;
+}
+
+inline OutputMeta om_rt(uint32_t idx) noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::RenderTarget;
+    om.index = idx;
+    om.type_name = "float4";
+    om.arg_name = "color";
+    return om;
+}
+
+inline OutputMeta om_depth() noexcept {
+    OutputMeta om;
+    om.kind = OutputKind::DepthAny;
+    om.type_name = "float";
+    om.arg_name = "depth";
+    return om;
+}
+
+inline ValueId ab_load_buf(Module &m, Builder &b, ValueId ab, uint32_t id, uint32_t as) noexcept {
+    return emit_buf_load(m, b, ab, 2u, m.c_i32(static_cast<int32_t>(id * 8u)),
+                         m.ty_ptr(m.ty_i8(), as), 8u);
+}
+
+inline ValueId ab_load_tex2d(Module &m, Builder &b, ValueId ab, uint32_t id) noexcept {
+    return emit_buf_load(m, b, ab, 2u, m.c_i32(static_cast<int32_t>(id * 8u)),
+                         m.ty_tex2d_ptr(), 8u);
+}
+
+inline ValueId ab_load_texcube(Module &m, Builder &b, ValueId ab, uint32_t id) noexcept {
+    return emit_buf_load(m, b, ab, 2u, m.c_i32(static_cast<int32_t>(id * 8u)),
+                         m.ty_texcube_ptr(), 8u);
+}
+
+inline ValueId ab_load_tex3d(Module &m, Builder &b, ValueId ab, uint32_t id) noexcept {
+    return emit_buf_load(m, b, ab, 2u, m.c_i32(static_cast<int32_t>(id * 8u)),
+                         m.ty_tex3d_ptr(), 8u);
+}
+
+inline ValueId ab_load_smp(Module &m, Builder &b, ValueId ab, uint32_t id) noexcept {
+    return emit_buf_load(m, b, ab, 2u, m.c_i32(static_cast<int32_t>(id * 8u)),
+                         m.ty_sampler_ptr(), 8u);
+}
+
 } // namespace d3d8::kit
 #endif /* P_D3D8_KIT_MIR_HPP */
