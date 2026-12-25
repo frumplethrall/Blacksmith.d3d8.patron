@@ -49,6 +49,57 @@ void pp_from_wire(const p_d3d8_wire_pp_t &in, D3DPRESENT_PARAMETERS &out) noexce
     out.FullScreen_PresentationInterval = in.present_interval;
 }
 
+void caps_from_wire(const p_d3d8_wire_caps_rep_t &w, D3DCAPS8 &c) noexcept {
+    zero_pod(c);
+    c.DeviceType = static_cast<D3DDEVTYPE>(w.dev_type);
+    c.AdapterOrdinal = w.adapter;
+    c.Caps = w.caps;
+    c.Caps2 = w.caps2;
+    c.PresentationIntervals = D3DPRESENT_INTERVAL_ONE | D3DPRESENT_INTERVAL_IMMEDIATE;
+    c.CursorCaps = D3DCURSORCAPS_COLOR;
+    c.DevCaps = w.dev_caps;
+    c.PrimitiveMiscCaps = w.prim_misc_caps;
+    c.RasterCaps = w.raster_caps;
+    c.ZCmpCaps = w.zcmp_caps;
+    c.SrcBlendCaps = w.src_blend_caps;
+    c.DestBlendCaps = w.dst_blend_caps;
+    c.AlphaCmpCaps = w.alpha_cmp_caps;
+    c.ShadeCaps = w.shade_caps;
+    c.TextureCaps = w.tex_caps;
+    c.TextureFilterCaps = w.tex_filter_caps;
+    c.CubeTextureFilterCaps = w.cube_filter_caps;
+    c.VolumeTextureFilterCaps = w.vol_filter_caps;
+    c.TextureAddressCaps = w.tex_addr_caps;
+    c.VolumeTextureAddressCaps = w.vol_addr_caps;
+    c.LineCaps = w.line_caps;
+    c.MaxTextureWidth = w.max_tex_w;
+    c.MaxTextureHeight = w.max_tex_h;
+    c.MaxVolumeExtent = w.max_vol_ext;
+    c.MaxTextureRepeat = w.max_tex_repeat;
+    c.MaxTextureAspectRatio = w.max_tex_aspect;
+    c.MaxAnisotropy = w.max_aniso;
+    c.MaxVertexW = w.max_vertex_w;
+    c.StencilCaps = w.stencil_caps;
+    c.FVFCaps = w.fvf_caps;
+    c.TextureOpCaps = w.tex_op_caps;
+    c.MaxTextureBlendStages = w.max_tex_blend_stages;
+    c.MaxSimultaneousTextures = w.max_simul_tex;
+    c.VertexProcessingCaps = w.vtx_proc_caps;
+    c.MaxActiveLights = w.max_active_lights;
+    c.MaxUserClipPlanes = w.max_clip_planes;
+    c.MaxVertexBlendMatrices = w.max_vtx_blend_mats;
+    c.MaxVertexBlendMatrixIndex = w.max_vtx_blend_idx;
+    c.MaxPointSize = w.max_point_size;
+    c.MaxPrimitiveCount = w.max_prim_count;
+    c.MaxVertexIndex = w.max_vertex_index;
+    c.MaxStreams = w.max_streams;
+    c.MaxStreamStride = w.max_stream_stride;
+    c.VertexShaderVersion = w.vs_version;
+    c.MaxVertexShaderConst = w.max_vs_consts;
+    c.PixelShaderVersion = w.ps_version;
+    c.MaxPixelShaderValue = w.max_ps_value;
+}
+
 void present_to_wire(uint32_t dev_h, uint32_t sc_h, const RECT *src, const RECT *dst,
                      HWND override_wnd, p_d3d8_wire_present_req_t &out) noexcept {
     zero_pod(out);
