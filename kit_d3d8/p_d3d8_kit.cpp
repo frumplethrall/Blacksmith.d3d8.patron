@@ -37,7 +37,9 @@ private:
 int finish_pair(const bs_forge_shader_service_v1_t *svc, SmelterModGuard &vg,
                 SmelterModGuard &fg, AirPair &out) noexcept {
     if (!svc || !svc->vt || !svc->vt->mod_compile_gfx_pair) return P_D3D8_ERR_UNSUPP;
-    if (!out.vs_air.resize(kAirOutCap) || !out.fs_air.resize(kAirOutCap)) return P_D3D8_ERR_OOM;
+    out.vs_air.resize(kAirOutCap);
+    out.fs_air.resize(kAirOutCap);
+    if (out.vs_air.size() != kAirOutCap || out.fs_air.size() != kAirOutCap) return P_D3D8_ERR_NOMEM;
     bs_smelter_gfx_link_opts_t lopts{};
     lopts.color_att_mask = 1u;
     lopts.opt_level = 2u;
@@ -60,7 +62,8 @@ int finish_pair(const bs_forge_shader_service_v1_t *svc, SmelterModGuard &vg,
 int finish_single(const bs_forge_shader_service_v1_t *svc, SmelterModGuard &g,
                   uint32_t stage, uint32_t words, AirModule &out) noexcept {
     if (!svc || !svc->vt || !svc->vt->mod_compile) return P_D3D8_ERR_UNSUPP;
-    if (!out.air.resize(kAirOutCap)) return P_D3D8_ERR_OOM;
+    out.air.resize(kAirOutCap);
+    if (out.air.size() != kAirOutCap) return P_D3D8_ERR_NOMEM;
     bs_smelter_mod_compile_opts_t opts{};
     opts.stage = stage;
     opts.word_count = words;
@@ -84,6 +87,46 @@ bool ShaderKit::decode_fvf(uint32_t fvf, VtxDeclLayout &out) const noexcept {
 bool ShaderKit::decode_vdecl(const uint32_t *tokens, uint32_t dwords,
                              VtxDeclLayout &out) const noexcept {
     return kit::decode_vdecl_layout(tokens, dwords, out);
+}
+
+int ShaderKit::compile_util_pair(UtilShaderKind kind, AirPair &out) const noexcept {
+    SmelterModGuard vg(svc_);
+    SmelterModGuard fg(svc_);
+    if (!vg.ops() || !fg.ops()) return P_D3D8_ERR_NOMEM;
+    if (!kit::build_util_pair(kind, *vg.ops(), *fg.ops())) return P_D3D8_ERR_INVALID;
+    return finish_pair(svc_, vg, fg, out);
+}
+
+int ShaderKit::compile_vs11(const VtxDeclLayout &decl, const uint32_t *func, uint32_t dwords,
+                            uint32_t clip_mask, AirModule &out) const noexcept {
+    SmelterModGuard g(svc_);
+    if (!g.ops()) return P_D3D8_ERR_NOMEM;
+    if (!kit::build_vs11_mod(decl, func, dwords, clip_mask, *g.ops())) return P_D3D8_ERR_INVALID;
+    return finish_single(svc_, g, BS_SMELTER_STAGE_VS, dwords, out);
+}
+
+int ShaderKit::compile_ps1x(const uint32_t *func, uint32_t dwords, const FfpKey &tail,
+                            AirModule &out) const noexcept {
+    SmelterModGuard g(svc_);
+    if (!g.ops()) return P_D3D8_ERR_NOMEM;
+    if (!kit::build_ps1x_mod(func, dwords, tail, *g.ops())) return P_D3D8_ERR_INVALID;
+    return finish_single(svc_, g, BS_SMELTER_STAGE_FS, dwords, out);
+}
+
+int ShaderKit::compile_ffp_pair(const FfpKey &key, const VtxDeclLayout *custom_decl,
+                                AirPair &out) const noexcept {
+    VtxDeclLayout fvf_decl{};
+    const VtxDeclLayout *decl = custom_decl;
+    if (!decl) {
+        if (!kit::decode_fvf_layout(key.fvf, fvf_decl)) return P_D3D8_ERR_INVALID;
+        decl = &fvf_decl;
+    }
+    SmelterModGuard vg(svc_);
+    SmelterModGuard fg(svc_);
+    if (!vg.ops() || !fg.ops()) return P_D3D8_ERR_NOMEM;
+    if (!kit::build_ffp_vs_mod(key, *decl, *vg.ops()) ||
+        !kit::build_ffp_fs_mod(key, *fg.ops())) return P_D3D8_ERR_INVALID;
+    return finish_pair(svc_, vg, fg, out);
 }
 
 } // namespace d3d8
