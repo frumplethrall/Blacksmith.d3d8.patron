@@ -32,6 +32,19 @@ struct LibPair {
     bs_lib_id fs_lib{};
 };
 
+struct ResolvedShaders {
+    bs_lib_id   vs_lib{};
+    bs_lib_id   fs_lib{};
+    const char *vs_entry = nullptr;
+    const char *fs_entry = nullptr;
+    uint32_t    active_vs = 0u;
+    uint32_t    active_ps = 0u;
+    bool        is_custom_vs = false;
+    bool        is_custom_ps = false;
+    float       vs_c[kMaxVsConsts * 4u]{};
+    float       ps_c[kMaxPsConsts * 4u]{};
+};
+
 class ShaderMgr final : NonCopyable {
 public:
     explicit ShaderMgr(const ShaderDeps &deps) noexcept;
@@ -53,8 +66,12 @@ public:
                      p_d3d8_wire_status_rep_t &out) noexcept;
     void destroy_device_shaders(uint32_t dev_h) noexcept;
 
-    int ensure_util_libs() noexcept;
-    int ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept;
+    int      ensure_util_libs() noexcept;
+    int      ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept;
+    uint32_t active_vs_handle(uint32_t dev_h) noexcept;
+    int      resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
+                                  ResolvedShaders &out) noexcept;
+    int      get_util_pair(UtilShaderKind kind, LibPair &out) noexcept;
 
 private:
     struct Impl;
