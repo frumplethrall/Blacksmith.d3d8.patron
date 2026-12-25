@@ -6,6 +6,7 @@
 #include "p_d3d8_caps.hpp"
 #include "p_d3d8_device.hpp"
 #include "p_d3d8_resources.hpp"
+#include "p_d3d8_shaders.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
 #include "bs_forge_services_contract.h"
@@ -199,9 +200,73 @@ int op_pal_bind(RpcRouter &r, const RpcCall &call) noexcept {
     return write_status(call, rc, cur);
 }
 
+template <typename Req, typename Rep, int (ShaderMgr::*Fn)(const Req &, Rep &) noexcept>
+int op_sh_rr(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.shaders()) return BS_FORGE_ERR_INVALID;
+    Req req{};
+    Rep rep{};
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    int rc = (r.shaders()->*Fn)(req, rep);
+    bs_mem::copy_obj(*static_cast<Rep *>(call.out_buf), rep);
+    *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return rc == P_D3D8_OK ? BS_FORGE_OK : rc;
+}
+
+template <typename Req, int (ShaderMgr::*Fn)(const Req &) noexcept>
+int op_sh_st(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.shaders()) return BS_FORGE_ERR_INVALID;
+    Req req{};
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    return write_status(call, (r.shaders()->*Fn)(req), 0u);
+}
+
+template <int (ShaderMgr::*Fn)(uint32_t, uint32_t) noexcept>
+int op_sh_destroy(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.shaders()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req{};
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    return write_status(call, (r.shaders()->*Fn)(req.dev_h, req.obj_h), 0u);
+}
+
+template <int (ShaderMgr::*Fn)(uint32_t, uint32_t, uint32_t, uint32_t &) noexcept>
+int op_sh_bind(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.shaders()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req{};
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    uint32_t cur = 0u;
+    uint32_t do_set = (req.obj_h == 0xFFFFFFFFu) ? 0u : 1u;
+    int rc = (r.shaders()->*Fn)(req.dev_h, req.obj_h, do_set, cur);
+    return write_status(call, rc, cur);
+}
+
 template <typename Req, typename Rep>
 constexpr RpcSlot make_slot(RpcHandlerFn fn) noexcept {
     return {static_cast<uint32_t>(sizeof(Req)), static_cast<uint32_t>(sizeof(Rep)), fn};
+}
+
+constexpr void fill_shader_ops(std::array<RpcSlot, P_D3D8_OP_MAX> &tbl) noexcept {
+    tbl[P_D3D8_OP_VS_CREATE] = make_slot<p_d3d8_wire_vs_create_req_t, p_d3d8_wire_res_rep_t>(
+        &op_sh_rr<p_d3d8_wire_vs_create_req_t, p_d3d8_wire_res_rep_t, &ShaderMgr::create_vs>);
+    tbl[P_D3D8_OP_VS_DESTROY] = make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_destroy<&ShaderMgr::destroy_vs>);
+    tbl[P_D3D8_OP_PS_CREATE] = make_slot<p_d3d8_wire_ps_create_req_t, p_d3d8_wire_res_rep_t>(
+        &op_sh_rr<p_d3d8_wire_ps_create_req_t, p_d3d8_wire_res_rep_t, &ShaderMgr::create_ps>);
+    tbl[P_D3D8_OP_PS_DESTROY] = make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_destroy<&ShaderMgr::destroy_ps>);
+    tbl[P_D3D8_OP_VS_SET_CONST] = make_slot<p_d3d8_wire_shader_const_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_st<p_d3d8_wire_shader_const_t, &ShaderMgr::set_vs_const>);
+    tbl[P_D3D8_OP_VS_GET_CONST] = make_slot<p_d3d8_wire_const_get_req_t, p_d3d8_wire_shader_const_t>(
+        &op_sh_rr<p_d3d8_wire_const_get_req_t, p_d3d8_wire_shader_const_t, &ShaderMgr::get_vs_const>);
+    tbl[P_D3D8_OP_PS_SET_CONST] = make_slot<p_d3d8_wire_shader_const_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_st<p_d3d8_wire_shader_const_t, &ShaderMgr::set_ps_const>);
+    tbl[P_D3D8_OP_PS_GET_CONST] = make_slot<p_d3d8_wire_const_get_req_t, p_d3d8_wire_shader_const_t>(
+        &op_sh_rr<p_d3d8_wire_const_get_req_t, p_d3d8_wire_shader_const_t, &ShaderMgr::get_ps_const>);
+    tbl[P_D3D8_OP_VS_BIND] = make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_bind<&ShaderMgr::bind_vs>);
+    tbl[P_D3D8_OP_PS_BIND] = make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_bind<&ShaderMgr::bind_ps>);
+    tbl[P_D3D8_OP_SHADER_WARM] = make_slot<p_d3d8_wire_shader_warm_req_t, p_d3d8_wire_status_rep_t>(
+        &op_sh_rr<p_d3d8_wire_shader_warm_req_t, p_d3d8_wire_status_rep_t, &ShaderMgr::warm_shaders>);
 }
 
 constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
@@ -269,6 +334,7 @@ constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
         make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_pal_bind);
     tbl[P_D3D8_OP_RT_SET] = make_slot<p_d3d8_wire_rt_set_req_t, p_d3d8_wire_status_rep_t>(
         &op_res_st<p_d3d8_wire_rt_set_req_t, &ResourceMgr::set_rt>);
+    fill_shader_ops(tbl);
     return tbl;
 }
 
@@ -277,8 +343,10 @@ constexpr auto kRpcTable = make_rpc_table();
 } // namespace
 
 RpcRouter::RpcRouter(const RpcDeps &deps) noexcept
-    : svc_{}, lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes),
-      caps_(deps.caps), devs_(deps.devs), res_(deps.res), batch_noops_(0u) {
+    : lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes),
+      caps_(deps.caps), devs_(deps.devs), res_(deps.res), shaders_(deps.shaders) {
+    bs_mem::zero_obj(svc_);
+    batch_noops_ = 0u;
     svc_.size = static_cast<uint32_t>(sizeof(svc_));
     svc_.abi_version = BS_GUEST_RPC_ABI_V1;
     svc_.ctx = this;
