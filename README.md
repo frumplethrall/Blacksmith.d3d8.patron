@@ -31,8 +31,8 @@ flowchart LR
     Kit --> Forge
 ```
 
-- **Guest Bridge (`d3d8.dll`):** Implements the 32-bit DirectX 8 COM interfaces and exports inside the Wine prefix, batching calls and zero-copy resource uploads across the SDK Wine Patron bridge to the native host.
-- **Native Host (`d3d8.patron`):** Owns adapter capability reporting backed by Forge Hardware Tempers, Metal 4 swapchain and resource lifecycles (vertex/index buffers, 2D/Cube/3D textures, legacy & 8-bit paletted pixel conversion, GPU blits, and render targets), render-state tracking, and direct lowering of fixed-function and Direct3D 8 shaders into Smelter binary AIR.
+- **Guest Bridge (`d3d8.dll`):** Implements the complete 32-bit DirectX 8.0/8.1 COM interfaces (all 97 `IDirect3DDevice8` methods, resources, swapchains, and shader validators) inside the Wine prefix, sending zero-copy uploads and draws across the SDK Wine Patron bridge to the native host.
+- **Native Host (`d3d8.patron`):** Owns adapter capability reporting backed by Forge Hardware Tempers, Metal 4 swapchain and resource lifecycles (vertex/index buffers, 2D/Cube/3D textures, legacy & 8-bit paletted pixel conversion, GPU blits, and render targets), Direct3D 8 render-state and state-block tracking, direct lowering of fixed-function and `vs_1_1`/`ps_1_x` shaders into Smelter binary AIR, and Tongs/Anvil Metal 4 rendering (including triangle-fan lowering, user-pointer draws, `ProcessVertices`, and surface patches).
 - **Standalone Isolation:** Compiled exclusively against an installed Blacksmith SDK with zero source dependency on `Blacksmith.forge` and zero runtime CRT or C++ standard-library heap dependencies.
 
 ---
