@@ -130,7 +130,7 @@ static void test_kind5_com_shaders(IDirect3DDevice8 *dev) {
 }
 
 static void test_kind6_com_state_and_draw(IDirect3DDevice8 *dev) {
-    D3DMATRIX id = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    D3DMATRIX id;
     D3DVIEWPORT8 vp = {0u, 0u, 64u, 64u, 0.0f, 1.0f};
     D3DMATERIAL8 mat;
     D3DLIGHT8 lt;
@@ -138,6 +138,8 @@ static void test_kind6_com_state_and_draw(IDirect3DDevice8 *dev) {
     float cp[4] = {0.0f, 1.0f, 0.0f, 0.0f};
     DWORD val = 0u, sb = 0u, passes = 0u;
     WINBOOL en = FALSE;
+    ZeroMemory(&id, sizeof(id));
+    id.m[0][0] = id.m[1][1] = id.m[2][2] = id.m[3][3] = 1.0f;
     ZeroMemory(&mat, sizeof(mat));
     ZeroMemory(&lt, sizeof(lt));
     lt.Type = D3DLIGHT_DIRECTIONAL;
