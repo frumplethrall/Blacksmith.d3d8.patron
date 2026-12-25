@@ -14,7 +14,9 @@ DeviceObject::DeviceObject(const DeviceInit &init) noexcept
     : d3d_(init.d3d), sdk_version_(init.sdk_version), adapter_(init.adapter),
       dev_type_(init.dev_type), focus_wnd_(init.focus_wnd),
       behavior_flags_(init.behavior_flags), dev_h_(init.dev_h), sc_h_(init.sc_h),
-      bb_h_(init.bb_h), ds_h_(init.ds_h), pp_(init.pp), cursor_visible_(FALSE) {
+      bb_h_(init.bb_h), ds_h_(init.ds_h), cur_rt_h_(0u), cur_rt_mip_(0u), cur_rt_slice_(0u),
+      cur_ds_h_(0u), ds_overridden_(false), cur_rt_desc_{}, cur_ds_desc_{},
+      pp_(init.pp), cursor_visible_(FALSE) {
     if (d3d_) d3d_->AddRef();
     HWND wnd = pp_.hDeviceWindow ? pp_.hDeviceWindow : focus_wnd_;
     uint32_t no_vsync =
@@ -128,6 +130,9 @@ HRESULT STDMETHODCALLTYPE DeviceObject::Reset(D3DPRESENT_PARAMETERS *pp) {
     sc_h_ = rep.sc_h;
     bb_h_ = rep.bb_h;
     ds_h_ = rep.ds_h;
+    cur_rt_h_ = 0u;
+    cur_ds_h_ = 0u;
+    ds_overridden_ = false;
     HWND wnd = pp_.hDeviceWindow ? pp_.hDeviceWindow : focus_wnd_;
     uint32_t no_vsync =
         (pp_.FullScreen_PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE) ? 1u : 0u;
@@ -158,7 +163,8 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetBackBuffer(UINT idx, D3DBACKBUFFER_TY
     desc.MultiSampleType = pp_.MultiSampleType;
     desc.Width = pp_.BackBufferWidth;
     desc.Height = pp_.BackBufferHeight;
-    SurfaceInit init{this, nullptr, bb_h_, desc};
+    bool lk = (pp_.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0u;
+    SurfaceInit init{this, nullptr, bb_h_, desc, dev_h_, 0u, 0u, false, lk};
     SurfaceObject *surf = create_com<SurfaceObject>(init);
     if (!surf) return E_OUTOFMEMORY;
     *out_surf = surf;
@@ -201,12 +207,26 @@ void STDMETHODCALLTYPE DeviceObject::GetGammaRamp(D3DGAMMARAMP *out_ramp) {
 }
 
 HRESULT STDMETHODCALLTYPE DeviceObject::GetRenderTarget(IDirect3DSurface8 **out_rt) {
-    return GetBackBuffer(0u, D3DBACKBUFFER_TYPE_MONO, out_rt);
+    if (!out_rt) return D3DERR_INVALIDCALL;
+    if (cur_rt_h_ == 0u) return GetBackBuffer(0u, D3DBACKBUFFER_TYPE_MONO, out_rt);
+    SurfaceInit init{this, nullptr, cur_rt_h_, cur_rt_desc_, dev_h_, cur_rt_mip_, cur_rt_slice_};
+    auto *surf = create_com<SurfaceObject>(init);
+    if (!surf) return E_OUTOFMEMORY;
+    *out_rt = surf;
+    return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE DeviceObject::GetDepthStencilSurface(IDirect3DSurface8 **out_ds) {
     if (!out_ds) return D3DERR_INVALIDCALL;
     *out_ds = nullptr;
+    if (ds_overridden_) {
+        if (cur_ds_h_ == 0u) return D3DERR_NOTFOUND;
+        SurfaceInit init{this, nullptr, cur_ds_h_, cur_ds_desc_, dev_h_};
+        auto *surf = create_com<SurfaceObject>(init);
+        if (!surf) return E_OUTOFMEMORY;
+        *out_ds = surf;
+        return D3D_OK;
+    }
     if (ds_h_ == 0u || !pp_.EnableAutoDepthStencil) return D3DERR_NOTFOUND;
     D3DSURFACE_DESC desc{};
     desc.Format = pp_.AutoDepthStencilFormat;
@@ -216,7 +236,7 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetDepthStencilSurface(IDirect3DSurface8
     desc.MultiSampleType = pp_.MultiSampleType;
     desc.Width = pp_.BackBufferWidth;
     desc.Height = pp_.BackBufferHeight;
-    SurfaceInit init{this, nullptr, ds_h_, desc};
+    SurfaceInit init{this, nullptr, ds_h_, desc, dev_h_};
     SurfaceObject *surf = create_com<SurfaceObject>(init);
     if (!surf) return E_OUTOFMEMORY;
     *out_ds = surf;

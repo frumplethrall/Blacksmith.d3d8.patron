@@ -175,6 +175,10 @@ private:
     uint32_t              sc_h_;
     uint32_t              bb_h_;
     uint32_t              ds_h_;
+    uint32_t              cur_rt_h_, cur_rt_mip_, cur_rt_slice_;
+    uint32_t              cur_ds_h_;
+    bool                  ds_overridden_;
+    D3DSURFACE_DESC       cur_rt_desc_, cur_ds_desc_;
     D3DPRESENT_PARAMETERS pp_;
     WINBOOL               cursor_visible_;
     DisplayHook           display_;
