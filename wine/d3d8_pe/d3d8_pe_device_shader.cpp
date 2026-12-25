@@ -221,4 +221,83 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderFunction(DWORD h, void *d
     return D3DERR_INVALIDCALL;
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::CreatePixelShader(const DWORD *fn, DWORD *out_h) {
+    if (!fn || !out_h) return D3DERR_INVALIDCALL;
+    uint32_t func_dw = count_shader_dwords(fn);
+    if (func_dw < 2u) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_ps_create_req_t req{
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(fn)),
+        dev_h_, func_dw, 0u, 0u,
+    };
+    p_d3d8_wire_res_rep_t rep{};
+    if (!rpc_call_ptr(P_D3D8_OP_PS_CREATE, req, rep, BS_WPB_PTR_MASK_IN(0u))) {
+        return D3DERR_INVALIDCALL;
+    }
+    if (rep.status != P_D3D8_OK || rep.handle == 0u) return to_hresult(rep.status);
+    auto *n = static_cast<ShaderNode *>(HeapAlloc(GetProcessHeap(), 0u, sizeof(ShaderNode)));
+    if (n) {
+        n->next = sh_head_;
+        n->handle = rep.handle;
+        n->decl_bytes = 0u;
+        n->func_bytes = func_dw * 4u;
+        n->decl_copy = nullptr;
+        n->func_copy = dup_dwords(fn, func_dw);
+        n->is_ps = true;
+        sh_head_ = n;
+    }
+    *out_h = rep.handle;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetPixelShader(DWORD h) {
+    p_d3d8_wire_handle_req_t req{dev_h_, h};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_PS_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShader(DWORD *h) {
+    if (!h) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, 0xFFFFFFFFu};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_PS_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *h = rep.value;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::DeletePixelShader(DWORD h) {
+    p_d3d8_wire_handle_req_t req{dev_h_, h};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_PS_DESTROY, req, rep)) return D3DERR_INVALIDCALL;
+    ShaderNode **pp = &sh_head_;
+    while (*pp) {
+        if ((*pp)->is_ps && (*pp)->handle == h) {
+            ShaderNode *dead = *pp;
+            *pp = dead->next;
+            if (dead->func_copy) HeapFree(GetProcessHeap(), 0u, dead->func_copy);
+            HeapFree(GetProcessHeap(), 0u, dead);
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetPixelShaderConstant(DWORD reg, const void *data,
+                                                               DWORD cnt) {
+    return set_const_rpc(dev_h_, P_D3D8_OP_PS_SET_CONST, 8u, reg, data, cnt);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShaderConstant(DWORD reg, void *data, DWORD cnt) {
+    return get_const_rpc(dev_h_, P_D3D8_OP_PS_GET_CONST, 8u, reg, data, cnt);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetPixelShaderFunction(DWORD h, void *data, DWORD *sz) {
+    for (ShaderNode *n = sh_head_; n; n = n->next) {
+        if (n->is_ps && n->handle == h) return copy_blob_out(n->func_copy, n->func_bytes, data, sz);
+    }
+    return D3DERR_INVALIDCALL;
+}
+
 } // namespace d3d8::pe
