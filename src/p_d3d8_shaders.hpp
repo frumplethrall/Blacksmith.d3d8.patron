@@ -28,8 +28,8 @@ struct ShaderDeps {
 };
 
 struct LibPair {
-    bs_lib_id vs_lib = 0u;
-    bs_lib_id fs_lib = 0u;
+    bs_lib_id vs_lib{};
+    bs_lib_id fs_lib{};
 };
 
 class ShaderMgr final : NonCopyable {
