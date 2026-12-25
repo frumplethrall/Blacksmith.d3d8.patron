@@ -13,6 +13,8 @@ from audit_d3d8_bins import find_pe_tools
 
 BAD_RES_EXTS = frozenset({".dylib", ".so"})
 REQ_PROVIDES = ("driver.d3d8", "guest.rpc.d3d8")
+REQ_PE_EXPORTS = ("Direct3DCreate8", "ValidateVertexShader", "ValidatePixelShader", "DebugSetMute")
+BAD_PE_IMPORTS = ("user32.dll", "libc++.dll", "libstdc++-6.dll", "libunwind.dll", "libgcc_s_dw2-1.dll")
 
 
 def _run(cmd: list[str]) -> tuple[int, str]:
@@ -70,6 +72,46 @@ def _check_manifest(root: Path, manifest: Path) -> list[str]:
     return errs
 
 
+def _run_readobj(root: Path, flag: str, dll: Path) -> tuple[bool, str]:
+    for tool in find_pe_tools(root, ("llvm-readobj",)):
+        rc, out = _run([tool, flag, str(dll)])
+        if rc == 0:
+            return True, out
+    return False, ""
+
+
+def _check_pe_dll(root: Path, bundle: Path, manifest_text: str) -> list[str]:
+    dll = bundle / "Contents" / "Resources" / "wine" / "i386" / "d3d8.dll"
+    if not dll.is_file():
+        return []
+    errs: list[str] = []
+    if not re.search(r"^wine_dlls\s*=.*d3d8\.dll", manifest_text, re.MULTILINE):
+        errs.append("manifest.conf missing wine_dlls = d3d8.dll")
+    if not re.search(r"^wine_override\s*=\s*native$", manifest_text, re.MULTILINE):
+        errs.append("manifest.conf missing wine_override = native")
+    ok_hdr, hdr = _run_readobj(root, "--file-headers", dll)
+    if not ok_hdr or "IMAGE_FILE_MACHINE_I386" not in hdr:
+        errs.append("wine/i386/d3d8.dll is not IMAGE_FILE_MACHINE_I386")
+    ok_exp, exp = _run_readobj(root, "--coff-exports", dll)
+    if not ok_exp:
+        errs.append("unable to inspect wine/i386/d3d8.dll exports (set LLVM_MINGW_BIN)")
+    else:
+        for sym in REQ_PE_EXPORTS:
+            if not re.search(rf"Name:\s*{re.escape(sym)}$", exp, re.MULTILINE):
+                errs.append(f"wine/i386/d3d8.dll missing export {sym}")
+        if re.search(r"Name:\s*D3d8Rpc", exp):
+            errs.append("wine/i386/d3d8.dll leaks internal D3d8Rpc* export")
+    ok_imp, imp = _run_readobj(root, "--coff-imports", dll)
+    if not ok_imp:
+        errs.append("unable to inspect wine/i386/d3d8.dll imports (set LLVM_MINGW_BIN)")
+    else:
+        imp_low = imp.lower()
+        for bad in BAD_PE_IMPORTS:
+            if f"name: {bad}" in imp_low:
+                errs.append(f"wine/i386/d3d8.dll imports forbidden DLL {bad}")
+    return errs
+
+
 def check_bundle(root: Path) -> list[str]:
     bundle = root / "build" / "d3d8.patron"
     if not bundle.is_dir():
@@ -84,10 +126,13 @@ def check_bundle(root: Path) -> list[str]:
         errs.extend(_check_macho_bundle(binary))
     if not plist.is_file():
         errs.append("d3d8.patron missing Contents/Info.plist")
+    manifest_text = ""
     if not manifest.is_file():
         errs.append("d3d8.patron missing Contents/Resources/manifest.conf")
     else:
+        manifest_text = manifest.read_text(encoding="utf-8", errors="replace")
         errs.extend(_check_manifest(root, manifest))
+    errs.extend(_check_pe_dll(root, bundle, manifest_text))
     res_dir = bundle / "Contents" / "Resources"
     if res_dir.is_dir():
         for p in sorted(res_dir.rglob("*")):
@@ -96,5 +141,4 @@ def check_bundle(root: Path) -> list[str]:
     rc, out = _run(["codesign", "--verify", "--deep", "--strict", str(bundle)])
     if rc != 0:
         errs.append(f"codesign verify failed on d3d8.patron: {out.strip()}")
-    _ = find_pe_tools
     return errs
