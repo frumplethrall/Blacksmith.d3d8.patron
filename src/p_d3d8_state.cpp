@@ -166,4 +166,88 @@ int StateMgr::get_tss(const p_d3d8_wire_tss_req_t &req, uint32_t &out_val) noexc
     return P_D3D8_OK;
 }
 
+namespace {
+
+float *xform_ptr(DeviceState &st, uint32_t type) noexcept {
+    if (type == 2u) return st.view;
+    if (type == 3u) return st.proj;
+    if (type >= 16u && type < 24u) return st.tex_m[type - 16u];
+    if (type >= 256u && type < 256u + kWorldMax) return st.world[type - 256u];
+    return nullptr;
+}
+
+void rec_xform(StateBlock &sb, uint32_t type, const float m[16]) noexcept {
+    for (size_t i = 0u; i < sb.xforms.size(); ++i) {
+        if (sb.xforms[i] && sb.xforms[i]->type == type) {
+            for (uint32_t k = 0u; k < 16u; ++k) sb.xforms[i]->m[k] = m[k];
+            return;
+        }
+    }
+    auto rec = bs_mem::make_unique<XformRec>();
+    if (!rec) return;
+    rec->type = type;
+    for (uint32_t k = 0u; k < 16u; ++k) rec->m[k] = m[k];
+    sb.xforms.push_back(std::move(rec));
+}
+
+} // namespace
+
+int StateMgr::set_xform(const p_d3d8_wire_xform_req_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    float *dst = xform_ptr(*st, req.xform_type);
+    if (!dst) return P_D3D8_ERR_INVALID;
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) rec_xform(*sb, req.xform_type, req.m);
+        return P_D3D8_OK;
+    }
+    if (req.flags != 0u) mat4_mul(req.m, dst, dst);
+    else for (uint32_t i = 0u; i < 16u; ++i) dst[i] = req.m[i];
+    if (req.xform_type >= 256u && req.xform_type - 256u >= st->max_world_used)
+        st->max_world_used = req.xform_type - 256u + 1u;
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_xform(const p_d3d8_wire_xform_req_t &req, p_d3d8_wire_xform_req_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    const float *src = xform_ptr(*st, req.xform_type);
+    if (!src) return P_D3D8_ERR_INVALID;
+    out.dev_h = req.dev_h;
+    out.xform_type = req.xform_type;
+    for (uint32_t i = 0u; i < 16u; ++i) out.m[i] = src[i];
+    return P_D3D8_OK;
+}
+
+int StateMgr::set_viewport(const p_d3d8_wire_viewport_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+            sb->has_vp = 1u;
+            bs_mem::copy_obj(sb->vp, req);
+        }
+        return P_D3D8_OK;
+    }
+    st->vp_set = 1u;
+    bs_mem::copy_obj(st->vp, req);
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_viewport(uint32_t dev_h, p_d3d8_wire_viewport_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    bs_mem::copy_obj(out, st->vp);
+    out.dev_h = dev_h;
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
