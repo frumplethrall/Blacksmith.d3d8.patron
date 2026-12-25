@@ -35,6 +35,8 @@ PRIV_LEAK_RE = re.compile(r"\b[A-Za-z0-9_]*_priv_[A-Za-z0-9_]*\b|_priv\.h\b")
 STRUCT_BODY_RE = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 FOR_HDR_RE = re.compile(r"\bfor\s*\(")
 STRUCT_CLOSE_RE = re.compile(r"\}\s*[A-Za-z0-9_,\s*]*;\s*$")
+TYPE_BODY_RE = re.compile(r"\b(?:struct|class)\s+[A-Za-z_][A-Za-z0-9_]*[^{;]*\{")
+FORGE_SVC_PTR_RE = re.compile(r"\bbs_forge_services_v1_t\s*\*\s*[A-Za-z_][A-Za-z0-9_]*\s*;")
 PRIV_MARKERS = (
     "bs_lock_t",
     "pthread_mutex_t",
@@ -99,6 +101,15 @@ def _check_hpp_god_structs(clean: str, rel: str) -> list[str]:
     return out
 
 
+def _check_stored_forge_svc_ptr(clean: str) -> list[str]:
+    for m in TYPE_BODY_RE.finditer(clean):
+        end = match_brace(clean, m.end() - 1)
+        body = clean[m.end():end] if end != -1 else ""
+        if FORGE_SVC_PTR_RE.search(body):
+            return ["storing bs_forge_services_v1_t* pointer forbidden (copy by value)"]
+    return []
+
+
 def check_c_hygiene(raw: str, clean: str, rel: str) -> list[str]:
     out: list[str] = []
     raw_lines = raw.splitlines()
@@ -108,6 +119,7 @@ def check_c_hygiene(raw: str, clean: str, rel: str) -> list[str]:
         out.extend(_check_header_rules(clean, rel))
     elif rel.endswith(".hpp"):
         out.extend(_check_hpp_god_structs(clean, rel))
+    out.extend(_check_stored_forge_svc_ptr(clean))
     if GOD_REACH_RE.search(clean):
         out.append("god-struct reach-through (->ctx->)")
     if PRIV_LEAK_RE.search(clean):

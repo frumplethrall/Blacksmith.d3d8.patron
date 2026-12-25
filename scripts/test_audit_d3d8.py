@@ -59,6 +59,9 @@ class TestAuditD3D8(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "src" / "p_d3d8_internal.h").write_text("struct p_d3d8_ctx { int x; };\n", encoding="utf-8")
+            (root / "src" / "bad_deps.hpp").write_text(
+                "struct BadDeps { const bs_forge_services_v1_t *forge_svc; };\n", encoding="utf-8"
+            )
             (root / "kit_d3d8" / "a.cpp").write_text("struct dup { int a; };\n", encoding="utf-8")
             body = "\n".join(f"    x += {i};" for i in range(82))
             cases = "\n".join(f"    case {i}: return {i};" for i in range(8))
@@ -87,7 +90,7 @@ class TestAuditD3D8(unittest.TestCase):
                 "duplicate struct dup", "fn>80L", "params>6", "bool flags>1", "switch>6",
                 "else-if>4", "->ctx->", "_priv_", "raw libc/OS/mem", "raw Metal",
                 "hand-rolled ring", "crammed", "lines>120", "tuple-packed",
-                "side-effect ternary", "version mismatch",
+                "side-effect ternary", "version mismatch", "bs_forge_services_v1_t*",
             ):
                 self.assertIn(needle, proc.stdout)
 
