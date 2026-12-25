@@ -200,4 +200,27 @@ void STDMETHODCALLTYPE DeviceObject::GetGammaRamp(D3DGAMMARAMP *out_ramp) {
     }
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::GetRenderTarget(IDirect3DSurface8 **out_rt) {
+    return GetBackBuffer(0u, D3DBACKBUFFER_TYPE_MONO, out_rt);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetDepthStencilSurface(IDirect3DSurface8 **out_ds) {
+    if (!out_ds) return D3DERR_INVALIDCALL;
+    *out_ds = nullptr;
+    if (ds_h_ == 0u || !pp_.EnableAutoDepthStencil) return D3DERR_NOTFOUND;
+    D3DSURFACE_DESC desc{};
+    desc.Format = pp_.AutoDepthStencilFormat;
+    desc.Type = D3DRTYPE_SURFACE;
+    desc.Usage = D3DUSAGE_DEPTHSTENCIL;
+    desc.Pool = D3DPOOL_DEFAULT;
+    desc.MultiSampleType = pp_.MultiSampleType;
+    desc.Width = pp_.BackBufferWidth;
+    desc.Height = pp_.BackBufferHeight;
+    SurfaceInit init{this, nullptr, ds_h_, desc};
+    SurfaceObject *surf = create_com<SurfaceObject>(init);
+    if (!surf) return E_OUTOFMEMORY;
+    *out_ds = surf;
+    return D3D_OK;
+}
+
 } // namespace d3d8::pe
