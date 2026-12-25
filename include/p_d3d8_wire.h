@@ -228,6 +228,71 @@ typedef struct p_d3d8_wire_adapter_id_rep {
     uint8_t  dev_guid[16];
 } p_d3d8_wire_adapter_id_rep_t;
 
+typedef struct p_d3d8_wire_mode {
+    uint32_t width, height, refresh_hz, format;
+} p_d3d8_wire_mode_t;
+
+typedef struct p_d3d8_wire_mode_req {
+    uint32_t adapter, mode_idx;
+} p_d3d8_wire_mode_req_t;
+
+typedef struct p_d3d8_wire_mode_rep {
+    int32_t            status;
+    uint32_t           reserved;
+    p_d3d8_wire_mode_t mode;
+} p_d3d8_wire_mode_rep_t;
+
+typedef struct p_d3d8_wire_check_req {
+    uint32_t adapter, dev_type, fmt_a, fmt_b;
+    uint32_t usage, rtype, windowed, msaa;
+} p_d3d8_wire_check_req_t;
+
+/* Group B (20..28): device & swapchain creation, reset, present, gamma ramp. */
+typedef struct p_d3d8_wire_pp {
+    uint32_t bb_width, bb_height, bb_format, bb_count;
+    uint32_t msaa_type, swap_effect, windowed, auto_ds;
+    uint32_t auto_ds_fmt, flags, refresh_hz, present_interval;
+    uint64_t hwnd;
+    uint32_t pad[2];
+} p_d3d8_wire_pp_t;
+
+typedef struct p_d3d8_wire_dev_create_req {
+    uint32_t         sdk_version, adapter, dev_type, behavior_flags;
+    p_d3d8_wire_pp_t pp;
+} p_d3d8_wire_dev_create_req_t;
+
+typedef struct p_d3d8_wire_dev_rep {
+    int32_t          status;
+    uint32_t         dev_h, sc_h, bb_h, ds_h, reserved;
+    p_d3d8_wire_pp_t resolved_pp;
+} p_d3d8_wire_dev_rep_t;
+
+typedef struct p_d3d8_wire_dev_reset_req {
+    uint32_t         dev_h, reserved;
+    p_d3d8_wire_pp_t pp;
+} p_d3d8_wire_dev_reset_req_t;
+
+typedef struct p_d3d8_wire_handle_req {
+    uint32_t dev_h, obj_h;
+} p_d3d8_wire_handle_req_t;
+
+typedef struct p_d3d8_wire_rect {
+    int32_t left, top, right, bottom;
+} p_d3d8_wire_rect_t;
+
+typedef struct p_d3d8_wire_present_req {
+    uint32_t           dev_h, sc_h, has_src_rect, has_dst_rect;
+    p_d3d8_wire_rect_t src_rect, dst_rect;
+    uint64_t           override_hwnd;
+} p_d3d8_wire_present_req_t;
+
+typedef struct p_d3d8_wire_gamma {
+    uint32_t dev_h, sc_h, flags, reserved;
+    uint16_t red[256];
+    uint16_t green[256];
+    uint16_t blue[256];
+} p_d3d8_wire_gamma_t;
+
 static_assert(sizeof(p_d3d8_wire_ping_req_t) == 8u, "ping_req must be 8 bytes");
 static_assert(sizeof(p_d3d8_wire_ping_rep_t) == 32u, "ping_rep must be 32 bytes");
 static_assert(sizeof(p_d3d8_wire_noop_req_t) == 8u, "noop_req must be 8 bytes");
@@ -235,6 +300,15 @@ static_assert(sizeof(p_d3d8_wire_status_rep_t) == 8u, "status_rep must be 8 byte
 static_assert(sizeof(p_d3d8_wire_caps_req_t) == 16u, "caps_req must be 16 bytes");
 static_assert(sizeof(p_d3d8_wire_caps_rep_t) == 184u, "caps_rep must be 184 bytes");
 static_assert(sizeof(p_d3d8_wire_adapter_id_rep_t) == 248u, "adapter_id must be 248 bytes");
+static_assert(sizeof(p_d3d8_wire_mode_rep_t) == 24u, "mode_rep must be 24 bytes");
+static_assert(sizeof(p_d3d8_wire_check_req_t) == 32u, "check_req must be 32 bytes");
+static_assert(sizeof(p_d3d8_wire_pp_t) == 64u, "pp must be 64 bytes");
+static_assert(sizeof(p_d3d8_wire_dev_create_req_t) == 80u, "dev_create_req must be 80 bytes");
+static_assert(sizeof(p_d3d8_wire_dev_rep_t) == 88u, "dev_rep must be 88 bytes");
+static_assert(sizeof(p_d3d8_wire_dev_reset_req_t) == 72u, "dev_reset_req must be 72 bytes");
+static_assert(sizeof(p_d3d8_wire_handle_req_t) == 8u, "handle_req must be 8 bytes");
+static_assert(sizeof(p_d3d8_wire_present_req_t) == 56u, "present_req must be 56 bytes");
+static_assert(sizeof(p_d3d8_wire_gamma_t) == 1552u, "gamma must be 1552 bytes");
 
 #ifdef __cplusplus
 }
