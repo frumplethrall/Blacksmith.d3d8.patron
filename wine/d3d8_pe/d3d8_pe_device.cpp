@@ -16,7 +16,7 @@ DeviceObject::DeviceObject(const DeviceInit &init) noexcept
       behavior_flags_(init.behavior_flags), dev_h_(init.dev_h), sc_h_(init.sc_h),
       bb_h_(init.bb_h), ds_h_(init.ds_h), cur_rt_h_(0u), cur_rt_mip_(0u), cur_rt_slice_(0u),
       cur_ds_h_(0u), ds_overridden_(false), cur_rt_desc_{}, cur_ds_desc_{},
-      pp_(init.pp), cursor_visible_(FALSE) {
+      pp_(init.pp), cursor_visible_(FALSE), sh_head_(nullptr) {
     if (d3d_) d3d_->AddRef();
     HWND wnd = pp_.hDeviceWindow ? pp_.hDeviceWindow : focus_wnd_;
     uint32_t no_vsync =
@@ -27,6 +27,7 @@ DeviceObject::DeviceObject(const DeviceInit &init) noexcept
 }
 
 DeviceObject::~DeviceObject() noexcept {
+    free_shader_cache();
     display_.detach();
     if (dev_h_ != 0u) {
         p_d3d8_wire_handle_req_t req{dev_h_, 0u};
