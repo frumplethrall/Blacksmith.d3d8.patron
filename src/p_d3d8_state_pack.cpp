@@ -189,12 +189,17 @@ uint32_t pack_ffp_lights(const DeviceState &st, FfpVsUniforms &u) noexcept {
     return mask;
 }
 
+bool op_uses_tex(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a0, bool is_color) noexcept {
+    if (op <= 1u) return false;
+    if (op == 13u || op == 15u || (is_color && (op == 22u || op == 23u))) return true;
+    if (op != 3u && (a1 & 0xFu) == 2u) return true;
+    if (op != 2u && (a2 & 0xFu) == 2u) return true;
+    return (op == 25u || op == 26u) && (a0 & 0xFu) == 2u;
+}
+
 bool tss_uses_tex(const uint32_t t[kTssMax]) noexcept {
-    uint32_t co = t[1];
-    uint32_t ao = t[4];
-    return (t[2] & 0xFu) == 2u || (t[3] & 0xFu) == 2u || (t[26] & 0xFu) == 2u ||
-           (t[5] & 0xFu) == 2u || (t[6] & 0xFu) == 2u || (t[27] & 0xFu) == 2u ||
-           co == 13u || co == 15u || co == 22u || co == 23u || ao == 13u || ao == 15u;
+    return op_uses_tex(t[1], t[2], t[3], t[26], true) ||
+           op_uses_tex(t[4], t[5], t[6], t[27], false);
 }
 
 uint8_t pack_ffp_stages(const DeviceState &st, const uint8_t tex_kinds[kMaxStages],
