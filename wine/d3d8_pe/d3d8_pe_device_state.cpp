@@ -272,4 +272,99 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetRenderState(D3DRENDERSTATETYPE st, DW
     return D3D_OK;
 }
 
+namespace {
+
+HRESULT sb_rpc(uint32_t dev_h, uint32_t cmd, uint32_t val, DWORD *out_tok) noexcept {
+    p_d3d8_wire_rs_req_t req{dev_h, cmd, val, 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_SB_CMD, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    if (out_tok) *out_tok = rep.value;
+    return D3D_OK;
+}
+
+} // namespace
+
+HRESULT STDMETHODCALLTYPE DeviceObject::BeginStateBlock() {
+    HRESULT hr = sb_rpc(dev_h_, 0u, 0u, nullptr);
+    if (SUCCEEDED(hr)) recording_sb_ = true;
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::EndStateBlock(DWORD *token) {
+    if (!token) return D3DERR_INVALIDCALL;
+    HRESULT hr = sb_rpc(dev_h_, 1u, 0u, token);
+    if (SUCCEEDED(hr)) recording_sb_ = false;
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::ApplyStateBlock(DWORD token) {
+    return sb_rpc(dev_h_, 3u, token, nullptr);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::CaptureStateBlock(DWORD token) {
+    return sb_rpc(dev_h_, 4u, token, nullptr);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::DeleteStateBlock(DWORD token) {
+    return sb_rpc(dev_h_, 5u, token, nullptr);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::CreateStateBlock(D3DSTATEBLOCKTYPE type, DWORD *token) {
+    if (!token) return D3DERR_INVALIDCALL;
+    return sb_rpc(dev_h_, 2u, static_cast<uint32_t>(type), token);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetTexture(DWORD stage, IDirect3DBaseTexture8 **out) {
+    if (stage >= 8u || !out) return D3DERR_INVALIDCALL;
+    *out = bound_tex_[stage];
+    if (*out) (*out)->AddRef();
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetTexture(DWORD stage, IDirect3DBaseTexture8 *tex) {
+    if (stage >= 8u) return D3DERR_INVALIDCALL;
+    uint32_t th = 0u;
+    if (!tex_host_handle(tex, th)) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_tss_req_t req{dev_h_, stage, 1u, th};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_TEX_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    if (!recording_sb_) {
+        if (tex) tex->AddRef();
+        if (bound_tex_[stage]) bound_tex_[stage]->Release();
+        bound_tex_[stage] = tex;
+    }
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetTextureStageState(DWORD stage,
+                                                             D3DTEXTURESTAGESTATETYPE type,
+                                                             DWORD *val) {
+    if (!val) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_tss_req_t req{dev_h_, stage, static_cast<uint32_t>(type), 0u};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_TSS_GET, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *val = rep.value;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetTextureStageState(DWORD stage,
+                                                             D3DTEXTURESTAGESTATETYPE type,
+                                                             DWORD val) {
+    p_d3d8_wire_tss_req_t req{dev_h_, stage, static_cast<uint32_t>(type), val};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_TSS_SET, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::ValidateDevice(DWORD *passes) {
+    if (!passes) return D3DERR_INVALIDCALL;
+    *passes = 1u;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetInfo(DWORD, void *, DWORD) { return S_FALSE; }
+
 } // namespace d3d8::pe
