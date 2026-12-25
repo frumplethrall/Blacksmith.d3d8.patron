@@ -11,7 +11,9 @@ MAX_SWITCH_CASES = 6
 MAX_ELIF_ARMS = 4
 MAX_PARAMS = 6
 MAX_BOOL_PARAMS = 1
-COM_OVERRIDE_RE = re.compile(r"\b(?:STDMETHODCALLTYPE|__stdcall|WINAPI)\b[\s\S]*\boverride\b")
+COM_OVERRIDE_RE = re.compile(
+    r"\b(?:STDMETHODCALLTYPE|__stdcall|WINAPI)\b[\s\S]*(?:\boverride\b|[A-Za-z_][A-Za-z0-9_]*::)"
+)
 RPC_ABI_THUNK_RE = re.compile(r"\bcall_rpc_abi\s*\(")
 
 SWITCH_RE = re.compile(r"\bswitch\s*\(")
