@@ -436,4 +436,59 @@ int ResourceMgr::bind_palette(uint32_t dev_h, uint32_t idx, uint32_t set_flag,
     return pals_.bind(dev_h, idx, set_flag != 0u, out_cur);
 }
 
+int ResourceMgr::set_rt(const p_d3d8_wire_rt_set_req_t &req) noexcept {
+    if (!deps_.devs || !deps_.devs->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    {
+        LockGuard guard(&lock_);
+        if ((req.flags & 1u) != 0u && req.rt_h >= 1000u && !find_tex(req.dev_h, req.rt_h)) {
+            return P_D3D8_ERR_INVALID;
+        }
+        if ((req.flags & 2u) != 0u && req.ds_h >= 1000u && !find_tex(req.dev_h, req.ds_h)) {
+            return P_D3D8_ERR_INVALID;
+        }
+    }
+    return deps_.devs->set_active_targets(req.dev_h, req.rt_h, req.ds_h, req.flags);
+}
+
+void ResourceMgr::destroy_device_resources(uint32_t dev_h) noexcept {
+    uint32_t def_removed = 0u;
+    {
+        LockGuard guard(&lock_);
+        for (size_t i = 0u; i < bufs_.size(); ) {
+            if (bufs_[i] && bufs_[i]->dev_h == dev_h) {
+                if (bufs_[i]->pool == P_D3D8_POOL_DEFAULT) ++def_removed;
+                bufs_[i] = static_cast<bs_mem::Unique<BufEntry> &&>(bufs_[bufs_.size() - 1u]);
+                bufs_.pop_back();
+            } else {
+                ++i;
+            }
+        }
+        for (size_t i = 0u; i < texs_.size(); ) {
+            if (texs_[i] && texs_[i]->dev_h == dev_h) {
+                if (texs_[i]->pool == P_D3D8_POOL_DEFAULT) ++def_removed;
+                texs_[i] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
+                texs_.pop_back();
+            } else {
+                ++i;
+            }
+        }
+        pals_.erase_device(dev_h);
+    }
+    if (def_removed > 0u && deps_.devs) {
+        deps_.devs->add_default_pool_ref(dev_h, -static_cast<int32_t>(def_removed));
+    }
+}
+
+bs_buf_id ResourceMgr::lookup_buf(uint32_t dev_h, uint32_t buf_h) noexcept {
+    LockGuard guard(&lock_);
+    BufEntry *b = find_buf(dev_h, buf_h);
+    return b ? b->gpu.id() : bs_buf_id{};
+}
+
+bs_tex_id ResourceMgr::lookup_tex(uint32_t dev_h, uint32_t tex_h) noexcept {
+    LockGuard guard(&lock_);
+    TexEntry *t = find_tex(dev_h, tex_h);
+    return t ? t->gpu.id() : bs_tex_id{};
+}
+
 } // namespace d3d8
