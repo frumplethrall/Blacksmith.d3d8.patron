@@ -3,6 +3,8 @@
  * 32-bit i386 Win32 PE smoke binary linked directly against libd3d8.dll.a.
  */
 #define COBJMACROS
+#define INITGUID
+#include <initguid.h>
 #include <d3d8.h>
 
 #include <stdint.h>
