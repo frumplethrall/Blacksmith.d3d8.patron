@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from audit_d3d8_bins import find_pe_tools
+
 AUDIT = Path(__file__).resolve().parent / "audit_d3d8.py"
 
 
@@ -205,6 +207,89 @@ class TestAuditD3D8(unittest.TestCase):
                 "C++ exceptions/RTTI",
             ):
                 self.assertIn(needle, bad_proc.stdout)
+
+    def test_cpp20_compiled_objects_and_bundle_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            obj_dir = root / "build" / "obj"
+            obj_dir.mkdir(parents=True)
+            good_cpp = root / "good_tmp.cpp"
+            good_cpp.write_text(
+                "struct Pair { int a; int b; };\n"
+                "extern \"C\" int sum_pair(Pair p) { return p.a + p.b; }\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    "clang++", "-arch", "arm64", "-O2", "-std=c++20", "-fno-exceptions",
+                    "-fno-rtti", "-fno-threadsafe-statics", "-fno-builtin",
+                    "-c", str(good_cpp), "-o", str(obj_dir / "good_cpp.o"),
+                ],
+                check=True, capture_output=True,
+            )
+            ok_proc = _run_audit(root)
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout)
+
+            bad_cpp = root / "bad_tmp.cpp"
+            bad_cpp.write_text("int *leak(int x) { return new int(x); }\n", encoding="utf-8")
+            subprocess.run(
+                ["clang++", "-arch", "arm64", "-O2", "-std=c++20", "-c", str(bad_cpp),
+                 "-o", str(obj_dir / "bad_cpp.o")],
+                check=True, capture_output=True,
+            )
+            res_dir = root / "build" / "d3d8.patron" / "Contents" / "Resources"
+            res_dir.mkdir(parents=True)
+            (res_dir / "manifest.conf").write_text("version = 0.3.0.0\n", encoding="utf-8")
+            (res_dir / "bad.dylib").write_bytes(b"FAKE")
+            bad_proc = _run_audit(root)
+            self.assertNotEqual(bad_proc.returncode, 0)
+            for needle in (
+                "forbidden C++ heap/RTTI/exception symbol",
+                "missing Contents/MacOS/d3d8",
+                "missing Contents/Info.plist",
+                "missing provides capability driver.d3d8",
+                "TN2206 violation",
+                "codesign verify failed",
+            ):
+                self.assertIn(needle, bad_proc.stdout)
+
+    def test_i386_pe_cpp20_com_object_checks(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        cands = [p for p in find_pe_tools(repo_root, ("i686-w64-mingw32-g++",)) if Path(p).is_file()]
+        if not cands:
+            self.skipTest("i686-w64-mingw32-g++ not installed")
+        pe_cxx = cands[0]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            obj_dir = root / "build" / "obj"
+            obj_dir.mkdir(parents=True)
+            ok_src = root / "pe_ok.cpp"
+            ok_src.write_text(
+                "#include <new>\n#include <stdint.h>\n"
+                "struct IUnk { virtual uint32_t __stdcall AddRef() = 0; };\n"
+                "struct Impl final : IUnk { uint32_t __stdcall AddRef() override { return 1u; } };\n"
+                "extern \"C\" void * __stdcall mk(void *p) { return ::new (p) Impl(); }\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [pe_cxx, "-O2", "-std=c++20", "-fno-exceptions", "-fno-rtti",
+                 "-fno-threadsafe-statics", "-fno-builtin", "-c", str(ok_src),
+                 "-o", str(obj_dir / "pe_ok.o")],
+                check=True, capture_output=True,
+            )
+            ok_proc = _run_audit(root)
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout)
+
+            bad_src = root / "pe_bad.cpp"
+            bad_src.write_text("int *bad_new(int x) { return new int(x); }\n", encoding="utf-8")
+            subprocess.run(
+                [pe_cxx, "-O2", "-std=c++20", "-fno-exceptions", "-fno-rtti",
+                 "-c", str(bad_src), "-o", str(obj_dir / "pe_bad.o")],
+                check=True, capture_output=True,
+            )
+            bad_proc = _run_audit(root)
+            self.assertNotEqual(bad_proc.returncode, 0)
+            self.assertIn("forbidden PE CRT/C++ symbol _Znwj", bad_proc.stdout)
 
 
 if __name__ == "__main__":
