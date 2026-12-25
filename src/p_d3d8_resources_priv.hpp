@@ -21,6 +21,8 @@ struct ResourceMgr::TexEntry {
     uint32_t             usage, format, pool, lockable;
     ForgeTexGuard        gpu;
     bs_mem::Vec<uint8_t> shadow;
+    uint32_t             pin_count = 0u;
+    bool                 destroy_pending = false;
 };
 
 } // namespace d3d8

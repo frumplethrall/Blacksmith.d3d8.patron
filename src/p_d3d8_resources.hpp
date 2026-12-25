@@ -90,6 +90,7 @@ public:
     int       write_buf_cpu(uint32_t dev_h, uint32_t buf_h, uint32_t off,
                             const void *src, uint32_t bytes) noexcept;
     void      set_pre_copy_hook(DeviceMgr::DestroyHookFn fn, void *ctx) noexcept;
+    void      unpin_device_targets(uint32_t dev_h) noexcept;
 
 private:
     struct BufEntry;
@@ -97,6 +98,8 @@ private:
 
     BufEntry *find_buf(uint32_t dev_h, uint32_t h) noexcept;
     TexEntry *find_tex(uint32_t dev_h, uint32_t h) noexcept;
+    void      pin_tex_locked(uint32_t dev_h, uint32_t h) noexcept;
+    void      unpin_tex_locked(uint32_t dev_h, uint32_t h) noexcept;
     int       upload_tex_locked(TexEntry &tex, const p_d3d8_wire_tex_upload_req_t &req) noexcept;
     int       blit_buf_to_tex(const TexEntry &tex, const void *src, uint32_t src_bytes,
                               const p_d3d8_wire_tex_upload_req_t &req, uint32_t dst_pitch) noexcept;

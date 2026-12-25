@@ -77,4 +77,64 @@ void ResourceMgr::set_pre_copy_hook(DeviceMgr::DestroyHookFn fn, void *ctx) noex
     copy_ctx_ = ctx;
 }
 
+void ResourceMgr::pin_tex_locked(uint32_t dev_h, uint32_t h) noexcept {
+    if (h < 1000u) return;
+    if (TexEntry *t = find_tex(dev_h, h)) ++t->pin_count;
+}
+
+void ResourceMgr::unpin_tex_locked(uint32_t dev_h, uint32_t h) noexcept {
+    if (h < 1000u) return;
+    for (size_t i = 0u; i < texs_.size(); ++i) {
+        if (!texs_[i] || texs_[i]->dev_h != dev_h || texs_[i]->handle != h) continue;
+        if (texs_[i]->pin_count > 0u) --texs_[i]->pin_count;
+        if (texs_[i]->pin_count == 0u && texs_[i]->destroy_pending) {
+            texs_[i] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
+            texs_.pop_back();
+        }
+        return;
+    }
+}
+
+void ResourceMgr::unpin_device_targets(uint32_t dev_h) noexcept {
+    LockGuard guard(&lock_);
+    for (size_t i = 0u; i < texs_.size(); ) {
+        if (texs_[i] && texs_[i]->dev_h == dev_h) {
+            texs_[i]->pin_count = 0u;
+            if (texs_[i]->destroy_pending) {
+                texs_[i] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
+                texs_.pop_back();
+                continue;
+            }
+        }
+        ++i;
+    }
+}
+
+int ResourceMgr::set_rt(const p_d3d8_wire_rt_set_req_t &req) noexcept {
+    if (!deps_.devs || !deps_.devs->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    uint32_t old_rt = 0u, old_ds = 0u;
+    deps_.devs->get_active_targets(req.dev_h, old_rt, old_ds);
+    {
+        LockGuard guard(&lock_);
+        if ((req.flags & 1u) != 0u && req.rt_h >= 1000u && !find_tex(req.dev_h, req.rt_h)) {
+            return P_D3D8_ERR_INVALID;
+        }
+        if ((req.flags & 2u) != 0u && req.ds_h >= 1000u && !find_tex(req.dev_h, req.ds_h)) {
+            return P_D3D8_ERR_INVALID;
+        }
+    }
+    int rc = deps_.devs->set_active_targets(req.dev_h, req.rt_h, req.ds_h, req.flags);
+    if (rc != P_D3D8_OK) return rc;
+    LockGuard guard(&lock_);
+    if ((req.flags & 1u) != 0u) {
+        pin_tex_locked(req.dev_h, req.rt_h);
+        unpin_tex_locked(req.dev_h, old_rt);
+    }
+    if ((req.flags & 2u) != 0u) {
+        pin_tex_locked(req.dev_h, req.ds_h);
+        unpin_tex_locked(req.dev_h, old_ds);
+    }
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8

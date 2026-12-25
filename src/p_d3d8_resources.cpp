@@ -242,9 +242,13 @@ int ResourceMgr::destroy_tex(uint32_t dev_h, uint32_t tex_h) noexcept {
             }
         }
         if (idx >= texs_.size()) return P_D3D8_ERR_INVALID;
-        is_default = (texs_[idx]->pool == P_D3D8_POOL_DEFAULT);
-        texs_[idx] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
-        texs_.pop_back();
+        is_default = (texs_[idx]->pool == P_D3D8_POOL_DEFAULT) && !texs_[idx]->destroy_pending;
+        if (texs_[idx]->pin_count > 0u) {
+            texs_[idx]->destroy_pending = true;
+        } else {
+            texs_[idx] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
+            texs_.pop_back();
+        }
     }
     if (is_default && deps_.devs) deps_.devs->add_default_pool_ref(dev_h, -1);
     return P_D3D8_OK;
@@ -405,6 +409,9 @@ int ResourceMgr::copy_rects(const p_d3d8_wire_tex_copy_req_t &req) noexcept {
     if (BS_TEX_ID_IS_VALID(src_id) && dst->gpu.valid()) return blit_tex_to_tex(src_id, dst->gpu.id(), r);
     if (BS_TEX_ID_IS_VALID(src_id) && !dst->shadow.empty() && deps_.frame_svc &&
         deps_.frame_svc->vt->readback_texture) {
+        if (deps_.sync_svc && deps_.sync_svc->vt && deps_.sync_svc->vt->wait_idle) {
+            deps_.sync_svc->vt->wait_idle(deps_.sync_svc->sync, 2000u);
+        }
         const FormatDesc *df = find_format(dst->format);
         uint32_t pitch = df ? calc_row_pitch(*df, dst->width) : (dst->width * 4u);
         deps_.frame_svc->vt->readback_texture(deps_.frame_svc->cmd, src_id, 0u, 0u, 0u,
@@ -433,20 +440,6 @@ int ResourceMgr::bind_palette(uint32_t dev_h, uint32_t idx, uint32_t set_flag,
     return pals_.bind(dev_h, idx, set_flag != 0u, out_cur);
 }
 
-int ResourceMgr::set_rt(const p_d3d8_wire_rt_set_req_t &req) noexcept {
-    if (!deps_.devs || !deps_.devs->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
-    {
-        LockGuard guard(&lock_);
-        if ((req.flags & 1u) != 0u && req.rt_h >= 1000u && !find_tex(req.dev_h, req.rt_h)) {
-            return P_D3D8_ERR_INVALID;
-        }
-        if ((req.flags & 2u) != 0u && req.ds_h >= 1000u && !find_tex(req.dev_h, req.ds_h)) {
-            return P_D3D8_ERR_INVALID;
-        }
-    }
-    return deps_.devs->set_active_targets(req.dev_h, req.rt_h, req.ds_h, req.flags);
-}
-
 void ResourceMgr::destroy_device_resources(uint32_t dev_h) noexcept {
     uint32_t def_removed = 0u;
     {
@@ -462,7 +455,7 @@ void ResourceMgr::destroy_device_resources(uint32_t dev_h) noexcept {
         }
         for (size_t i = 0u; i < texs_.size(); ) {
             if (texs_[i] && texs_[i]->dev_h == dev_h) {
-                if (texs_[i]->pool == P_D3D8_POOL_DEFAULT) ++def_removed;
+                if (texs_[i]->pool == P_D3D8_POOL_DEFAULT && !texs_[i]->destroy_pending) ++def_removed;
                 texs_[i] = static_cast<bs_mem::Unique<TexEntry> &&>(texs_[texs_.size() - 1u]);
                 texs_.pop_back();
             } else {
