@@ -220,6 +220,14 @@ int DeviceMgr::destroy_device(uint32_t dev_h) noexcept {
 int DeviceMgr::reset_device(const p_d3d8_wire_dev_reset_req_t &req,
                             p_d3d8_wire_dev_rep_t &out) noexcept {
     bs_mem::zero_obj(out);
+    DestroyHookFn flush_fn = nullptr;
+    void *flush_ctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        flush_fn = flush_hook_;
+        flush_ctx = flush_ctx_;
+    }
+    if (flush_fn) flush_fn(flush_ctx, req.dev_h);
     p_d3d8_wire_pp_t pp = req.pp;
     int rc = resolve_pp(pp);
     if (rc != P_D3D8_OK) return fail_rep(out, rc);
@@ -249,6 +257,14 @@ int DeviceMgr::reset_device(const p_d3d8_wire_dev_reset_req_t &req,
 }
 
 int DeviceMgr::present(const p_d3d8_wire_present_req_t &req) noexcept {
+    DestroyHookFn flush_fn = nullptr;
+    void *flush_ctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        flush_fn = flush_hook_;
+        flush_ctx = flush_ctx_;
+    }
+    if (flush_fn) flush_fn(flush_ctx, req.dev_h);
     LockGuard guard(&lock_);
     DeviceSlot *dev = find_dev(req.dev_h);
     SwapChainSlot *sc = find_sc(req.dev_h, req.sc_h);
@@ -333,6 +349,12 @@ void DeviceMgr::set_destroy_hook(DestroyHookFn fn, void *ctx) noexcept {
     destroy_ctx_ = ctx;
 }
 
+void DeviceMgr::set_pre_present_hook(DestroyHookFn fn, void *ctx) noexcept {
+    LockGuard guard(&lock_);
+    flush_hook_ = fn;
+    flush_ctx_ = ctx;
+}
+
 bool DeviceMgr::has_device(uint32_t dev_h) noexcept {
     LockGuard guard(&lock_);
     return find_dev(dev_h) != nullptr;
@@ -351,6 +373,14 @@ bool DeviceMgr::get_implicit_targets(uint32_t dev_h, bs_tex_id &out_bb, bs_tex_i
 
 int DeviceMgr::set_active_targets(uint32_t dev_h, uint32_t rt_h, uint32_t ds_h,
                                   uint32_t flags) noexcept {
+    DestroyHookFn flush_fn = nullptr;
+    void *flush_ctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        flush_fn = flush_hook_;
+        flush_ctx = flush_ctx_;
+    }
+    if (flush_fn) flush_fn(flush_ctx, dev_h);
     LockGuard guard(&lock_);
     DeviceSlot *dev = find_dev(dev_h);
     SwapChainSlot *sc = find_sc(dev_h, 0u);
