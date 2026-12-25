@@ -156,13 +156,14 @@ int ResourceMgr::upload_buf(const p_d3d8_wire_buf_upload_req_t &req) noexcept {
                     src, req.byte_size);
     }
     if (!b->gpu.valid() || !deps_.res_svc || !deps_.res_svc->vt) return P_D3D8_OK;
-    if ((req.lock_flags & P_D3D8_LOCK_DISCARD) != 0u && req.offset == 0u &&
-        req.byte_size == b->byte_size && deps_.res_svc->vt->create_buf) {
+    if ((req.lock_flags & P_D3D8_LOCK_DISCARD) != 0u && deps_.res_svc->vt->create_buf) {
+        bool full = (req.offset == 0u && req.byte_size == b->byte_size);
         ForgeBufGuard fresh(deps_.res_svc, deps_.sync_svc,
-            deps_.res_svc->vt->create_buf(deps_.res_svc->res, b->byte_size, src, req.byte_size));
+            deps_.res_svc->vt->create_buf(deps_.res_svc->res, b->byte_size,
+                                          full ? src : nullptr, full ? req.byte_size : 0u));
         if (fresh.valid()) {
             b->gpu = static_cast<ForgeBufGuard &&>(fresh);
-            return P_D3D8_OK;
+            if (full) return P_D3D8_OK;
         }
     }
     if (deps_.res_svc->vt->update_buf) {
