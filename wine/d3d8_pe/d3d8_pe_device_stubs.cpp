@@ -83,5 +83,61 @@ HRESULT STDMETHODCALLTYPE DeviceObject::SetRenderState(D3DRENDERSTATETYPE, DWORD
 HRESULT STDMETHODCALLTYPE DeviceObject::GetRenderState(D3DRENDERSTATETYPE, DWORD *) {
     return D3DERR_NOTAVAILABLE;
 }
+HRESULT STDMETHODCALLTYPE DeviceObject::BeginStateBlock() { return D3DERR_NOTAVAILABLE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::EndStateBlock(DWORD *) { return D3DERR_NOTAVAILABLE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::ApplyStateBlock(DWORD) { return D3DERR_NOTAVAILABLE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::CaptureStateBlock(DWORD) { return D3DERR_NOTAVAILABLE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::DeleteStateBlock(DWORD) { return D3DERR_NOTAVAILABLE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::CreateStateBlock(D3DSTATEBLOCKTYPE, DWORD *) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::SetClipStatus(const D3DCLIPSTATUS8 *) { return D3D_OK; }
+HRESULT STDMETHODCALLTYPE DeviceObject::GetClipStatus(D3DCLIPSTATUS8 *) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::GetTexture(DWORD, IDirect3DBaseTexture8 **) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::SetTexture(DWORD, IDirect3DBaseTexture8 *) {
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::GetTextureStageState(DWORD, D3DTEXTURESTAGESTATETYPE,
+                                                             DWORD *) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::SetTextureStageState(DWORD, D3DTEXTURESTAGESTATETYPE,
+                                                             DWORD) { return D3D_OK; }
+HRESULT STDMETHODCALLTYPE DeviceObject::ValidateDevice(DWORD *passes) {
+    if (passes) *passes = 1u;
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::GetInfo(DWORD, void *, DWORD) { return S_FALSE; }
+HRESULT STDMETHODCALLTYPE DeviceObject::SetPaletteEntries(UINT, const PALETTEENTRY *) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::GetPaletteEntries(UINT, PALETTEENTRY *) {
+    return D3DERR_NOTAVAILABLE;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::SetCurrentTexturePalette(UINT) { return D3D_OK; }
+HRESULT STDMETHODCALLTYPE DeviceObject::GetCurrentTexturePalette(UINT *idx) {
+    if (idx) *idx = 0u;
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) {
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawIndexedPrimitive(D3DPRIMITIVETYPE, UINT, UINT,
+                                                             UINT, UINT) { return D3D_OK; }
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawPrimitiveUP(D3DPRIMITIVETYPE, UINT, const void *,
+                                                        UINT) { return D3D_OK; }
+HRESULT STDMETHODCALLTYPE DeviceObject::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE, UINT, UINT, UINT,
+                                                               const void *, D3DFORMAT,
+                                                               const void *, UINT) {
+    return D3D_OK;
+}
+HRESULT STDMETHODCALLTYPE DeviceObject::ProcessVertices(UINT, UINT, UINT,
+                                                        IDirect3DVertexBuffer8 *, DWORD) {
+    return D3DERR_NOTAVAILABLE;
+}
 
 } // namespace d3d8::pe
