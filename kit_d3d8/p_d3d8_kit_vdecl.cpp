@@ -64,20 +64,27 @@ bool decode_vdecl_layout(const uint32_t *tokens, uint32_t dwords, VtxDeclLayout 
     bs_mem::zero_obj(out);
     if (!tokens || dwords == 0u) return false;
     uint8_t stream = 0u;
-    uint16_t off = 0u;
+    bool stream_ok = true;
+    uint16_t off[kMaxStages];
+    bs_mem::zero_obj(off);
     for (uint32_t i = 0u; i < dwords; ) {
         uint32_t w = tokens[i++];
         uint32_t kind = (w >> 29) & 7u;
         if (kind == 7u) return true;
         if (kind == 1u) {
-            stream = static_cast<uint8_t>(w & 0xFu);
-            off = 0u;
+            stream_ok = ((w & (1u << 28)) == 0u) && ((w & 0xFu) < kMaxStages);
+            if (stream_ok) stream = static_cast<uint8_t>(w & 0xFu);
         } else if (kind == 2u) {
+            if (!stream_ok) continue;
             if ((w & (1u << 28)) != 0u) {
-                off = static_cast<uint16_t>(off + (((w >> 16) & 0xFu) * 4u));
+                off[stream] = static_cast<uint16_t>(off[stream] + (((w >> 16) & 0xFu) * 4u));
             } else {
-                push_attr(out, static_cast<uint8_t>(w & 0x1Fu), stream,
-                          static_cast<uint8_t>((w >> 16) & 0xFu), off);
+                uint8_t reg = static_cast<uint8_t>(w & 0x1Fu);
+                uint8_t type = static_cast<uint8_t>((w >> 16) & 0xFu);
+                push_attr(out, reg, stream, type, off[stream]);
+                if (reg == 0u && type == 3u) out.is_rhw = true;
+                if (reg == 1u && type <= 3u) out.blend_weights = static_cast<uint32_t>(type) + 1u;
+                if (reg == 2u) out.indexed_blend = true;
             }
         } else if (kind == 4u) {
             uint32_t cnt = (w >> 25) & 0xFu;
