@@ -14,13 +14,19 @@
 namespace d3d8::pe {
 
 template <typename Req, typename Rep>
-inline bool rpc_call(uint32_t sub_op, const Req &req, Rep &rep) noexcept {
+inline bool rpc_call_ptr(uint32_t sub_op, const Req &req, Rep &rep,
+                         uint32_t ptr_mask) noexcept {
     uint32_t out_len = 0u;
     BridgeCall bc{
         sub_op, &req, static_cast<uint32_t>(sizeof(Req)),
-        &rep, static_cast<uint32_t>(sizeof(Rep)), &out_len, 0u,
+        &rep, static_cast<uint32_t>(sizeof(Rep)), &out_len, ptr_mask,
     };
     return bridge_call(bc) == 0 && out_len >= sizeof(Rep);
+}
+
+template <typename Req, typename Rep>
+inline bool rpc_call(uint32_t sub_op, const Req &req, Rep &rep) noexcept {
+    return rpc_call_ptr(sub_op, req, rep, 0u);
 }
 
 void pp_to_wire(const D3DPRESENT_PARAMETERS &in, HWND focus_wnd,
