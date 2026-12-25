@@ -94,6 +94,53 @@ int op_cur_mode(RpcRouter &r, const RpcCall &call) noexcept {
     return BS_FORGE_OK;
 }
 
+template <typename Req, typename Rep, int (DeviceMgr::*Fn)(const Req &, Rep &) noexcept>
+int op_dev_rr(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.devs()) return BS_FORGE_ERR_INVALID;
+    Req req;
+    Rep rep;
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    (r.devs()->*Fn)(req, rep);
+    bs_mem::copy_obj(*static_cast<Rep *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(Rep));
+    return BS_FORGE_OK;
+}
+
+template <typename Req, int (DeviceMgr::*Fn)(const Req &) noexcept>
+int op_dev_st(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.devs()) return BS_FORGE_ERR_INVALID;
+    Req req;
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    return write_status(call, (r.devs()->*Fn)(req), 0u);
+}
+
+int op_dev_destroy(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.devs()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    return write_status(call, r.devs()->destroy_device(req.dev_h), 0u);
+}
+
+int op_sc_destroy(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.devs()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    return write_status(call, r.devs()->destroy_swapchain(req.dev_h, req.obj_h), 0u);
+}
+
+int op_get_gamma(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.devs()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    p_d3d8_wire_gamma_t rep;
+    bs_mem::zero_obj(rep);
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    int rc = r.devs()->get_gamma(req.dev_h, req.obj_h, rep);
+    rep.reserved = static_cast<uint32_t>(rc);
+    bs_mem::copy_obj(*static_cast<p_d3d8_wire_gamma_t *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return BS_FORGE_OK;
+}
+
 template <typename Req, typename Rep>
 constexpr RpcSlot make_slot(RpcHandlerFn fn) noexcept {
     return {static_cast<uint32_t>(sizeof(Req)), static_cast<uint32_t>(sizeof(Rep)), fn};
@@ -123,6 +170,25 @@ constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
         &op_caps_chk<&CapsOracle::check_depth_stencil_match>);
     tbl[P_D3D8_OP_CHECK_MULTISAMPLE] = make_slot<p_d3d8_wire_check_req_t, p_d3d8_wire_status_rep_t>(
         &op_caps_chk<&CapsOracle::check_multisample>);
+    tbl[P_D3D8_OP_DEV_CREATE] = make_slot<p_d3d8_wire_dev_create_req_t, p_d3d8_wire_dev_rep_t>(
+        &op_dev_rr<p_d3d8_wire_dev_create_req_t, p_d3d8_wire_dev_rep_t, &DeviceMgr::create_device>);
+    tbl[P_D3D8_OP_DEV_DESTROY] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_dev_destroy);
+    tbl[P_D3D8_OP_DEV_RESET] = make_slot<p_d3d8_wire_dev_reset_req_t, p_d3d8_wire_dev_rep_t>(
+        &op_dev_rr<p_d3d8_wire_dev_reset_req_t, p_d3d8_wire_dev_rep_t, &DeviceMgr::reset_device>);
+    tbl[P_D3D8_OP_DEV_PRESENT] = make_slot<p_d3d8_wire_present_req_t, p_d3d8_wire_status_rep_t>(
+        &op_dev_st<p_d3d8_wire_present_req_t, &DeviceMgr::present>);
+    tbl[P_D3D8_OP_DEV_SET_GAMMA] = make_slot<p_d3d8_wire_gamma_t, p_d3d8_wire_status_rep_t>(
+        &op_dev_st<p_d3d8_wire_gamma_t, &DeviceMgr::set_gamma>);
+    tbl[P_D3D8_OP_DEV_GET_GAMMA] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_gamma_t>(&op_get_gamma);
+    tbl[P_D3D8_OP_SWAPCHAIN_CREATE] = make_slot<p_d3d8_wire_dev_reset_req_t, p_d3d8_wire_dev_rep_t>(
+        &op_dev_rr<p_d3d8_wire_dev_reset_req_t, p_d3d8_wire_dev_rep_t,
+                   &DeviceMgr::create_swapchain>);
+    tbl[P_D3D8_OP_SWAPCHAIN_DESTROY] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_sc_destroy);
+    tbl[P_D3D8_OP_SWAPCHAIN_PRESENT] = make_slot<p_d3d8_wire_present_req_t, p_d3d8_wire_status_rep_t>(
+        &op_dev_st<p_d3d8_wire_present_req_t, &DeviceMgr::present>);
     return tbl;
 }
 
