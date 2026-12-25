@@ -63,7 +63,11 @@ static int check_clear_and_xyzrhw(const bs_guest_rpc_service_v1_t *rpc, uint32_t
         set_rs(rpc, dev_h, 20u, 6u) != 0) return 13;
     p_d3d8_wire_handle_req_t vsb = {dev_h, 0x0044u};
     if (rpc_do(rpc, P_D3D8_OP_VS_BIND, &vsb, sizeof(vsb), &st, sizeof(st)) != 0) return 14;
-    struct { float x, y, z, rhw; uint32_t col; } vtx[3] = {
+    struct XyzRhwVtx {
+        float    x, y, z, rhw;
+        uint32_t col;
+    };
+    struct XyzRhwVtx vtx[3] = {
         {-10.0f, -10.0f, 0.5f, 1.0f, 0x80FF0000u},
         {140.0f, -10.0f, 0.5f, 1.0f, 0x80FF0000u},
         {-10.0f, 140.0f, 0.5f, 1.0f, 0x80FF0000u},
