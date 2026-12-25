@@ -112,19 +112,7 @@ void ps_write_dst(PsState &s, uint32_t tok, ValueId val, bool defer) noexcept {
 }
 
 ValueId ps_sample_stage(PsState &s, uint32_t stage, ValueId coord, uint32_t tex_kind) noexcept {
-    if (stage >= kMaxStages) return s.m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
-    ValueId smp = ab_load_smp(s.m, s.b, s.ab, kAbSamplerBase + stage);
-    ValueId none{};
-    if (tex_kind == P_D3D8_TEX_KIND_CUBE) {
-        ValueId tex = ab_load_texcube(s.m, s.b, s.ab, kAbTexCubeBase + stage);
-        return s.b.sample_cube(tex, smp, v4_xyz(s.b, coord), none, none);
-    }
-    if (tex_kind == P_D3D8_TEX_KIND_VOLUME) {
-        ValueId tex = ab_load_tex3d(s.m, s.b, s.ab, kAbTex3dBase + stage);
-        return s.b.sample_3d(tex, smp, v4_xyz(s.b, coord), none, none);
-    }
-    ValueId tex = ab_load_tex2d(s.m, s.b, s.ab, kAbTex2dBase + stage);
-    return s.b.sample_2d_ext(tex, smp, v4_xy(s.b, coord), none, false, none, none);
+    return sample_stage_tex(s.m, s.b, s.ab, stage, coord, tex_kind);
 }
 
 using PsAluFn = ValueId (*)(PsState &, const PsInst &) noexcept;
