@@ -96,4 +96,95 @@ D3DSURFACE_DESC pe_make_level_desc(D3DFORMAT fmt, DWORD usage, D3DPOOL pool,
     return d;
 }
 
+Texture2DObject::Texture2DObject(const TexInit &i) noexcept : BaseTextureObject(), slots_(nullptr) {
+    init_tex(i, D3DRTYPE_TEXTURE);
+    slots_ = static_cast<TexLockSlot *>(bs_wine_patron_calloc(levels_, sizeof(TexLockSlot)));
+}
+
+Texture2DObject::~Texture2DObject() noexcept {
+    pe_free_tex_slots(slots_, levels_);
+    release_tex();
+}
+
+HRESULT STDMETHODCALLTYPE Texture2DObject::GetLevelDesc(UINT lvl, D3DSURFACE_DESC *desc) {
+    if (!desc || lvl >= levels_) return D3DERR_INVALIDCALL;
+    *desc = pe_make_level_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl), pe_mip_dim(height_, lvl));
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE Texture2DObject::GetSurfaceLevel(UINT lvl, IDirect3DSurface8 **out) {
+    if (!out || lvl >= levels_) return D3DERR_INVALIDCALL;
+    D3DSURFACE_DESC d = pe_make_level_desc(format_, usage_, pool_, pe_mip_dim(width_, lvl), pe_mip_dim(height_, lvl));
+    bool lk = (pool_ != D3DPOOL_DEFAULT) || ((usage_ & D3DUSAGE_DYNAMIC) != 0u);
+    SurfaceInit si{dev_, static_cast<IDirect3DTexture8 *>(this), res_h_, d, dev_h_, lvl, 0u, false, lk};
+    auto *surf = create_com<SurfaceObject>(si);
+    if (!surf) return E_OUTOFMEMORY;
+    *out = surf;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE Texture2DObject::LockRect(UINT lvl, D3DLOCKED_RECT *r,
+                                                    const RECT *rc, DWORD flags) {
+    if (!slots_ || lvl >= levels_) return D3DERR_INVALIDCALL;
+    Lock2DInfo info{format_, usage_, pool_, pe_mip_dim(width_, lvl), pe_mip_dim(height_, lvl)};
+    return pe_tex_lock_2d(slots_[lvl], info, r, rc, flags);
+}
+
+HRESULT STDMETHODCALLTYPE Texture2DObject::UnlockRect(UINT lvl) {
+    if (!slots_ || lvl >= levels_) return D3DERR_INVALIDCALL;
+    return pe_tex_unlock_2d(slots_[lvl], dev_h_, res_h_, lvl, 0u);
+}
+
+HRESULT STDMETHODCALLTYPE Texture2DObject::AddDirtyRect(const RECT *) { return D3D_OK; }
+
+CubeTextureObject::CubeTextureObject(const TexInit &i) noexcept : BaseTextureObject(), slots_(nullptr) {
+    init_tex(i, D3DRTYPE_CUBETEXTURE);
+    slots_ = static_cast<TexLockSlot *>(bs_wine_patron_calloc(levels_ * 6u, sizeof(TexLockSlot)));
+}
+
+CubeTextureObject::~CubeTextureObject() noexcept {
+    pe_free_tex_slots(slots_, levels_ * 6u);
+    release_tex();
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureObject::GetLevelDesc(UINT lvl, D3DSURFACE_DESC *desc) {
+    if (!desc || lvl >= levels_) return D3DERR_INVALIDCALL;
+    uint32_t dim = pe_mip_dim(width_, lvl);
+    *desc = pe_make_level_desc(format_, usage_, pool_, dim, dim);
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureObject::GetCubeMapSurface(D3DCUBEMAP_FACES f, UINT lvl,
+                                                               IDirect3DSurface8 **out) {
+    uint32_t face = static_cast<uint32_t>(f);
+    if (!out || face >= 6u || lvl >= levels_) return D3DERR_INVALIDCALL;
+    uint32_t dim = pe_mip_dim(width_, lvl);
+    D3DSURFACE_DESC d = pe_make_level_desc(format_, usage_, pool_, dim, dim);
+    bool lk = (pool_ != D3DPOOL_DEFAULT) || ((usage_ & D3DUSAGE_DYNAMIC) != 0u);
+    SurfaceInit si{dev_, static_cast<IDirect3DCubeTexture8 *>(this), res_h_, d, dev_h_, lvl, face, false, lk};
+    auto *surf = create_com<SurfaceObject>(si);
+    if (!surf) return E_OUTOFMEMORY;
+    *out = surf;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureObject::LockRect(D3DCUBEMAP_FACES f, UINT lvl, D3DLOCKED_RECT *r,
+                                                      const RECT *rc, DWORD flags) {
+    uint32_t face = static_cast<uint32_t>(f);
+    if (!slots_ || face >= 6u || lvl >= levels_) return D3DERR_INVALIDCALL;
+    uint32_t dim = pe_mip_dim(width_, lvl);
+    Lock2DInfo info{format_, usage_, pool_, dim, dim};
+    return pe_tex_lock_2d(slots_[face * levels_ + lvl], info, r, rc, flags);
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureObject::UnlockRect(D3DCUBEMAP_FACES f, UINT lvl) {
+    uint32_t face = static_cast<uint32_t>(f);
+    if (!slots_ || face >= 6u || lvl >= levels_) return D3DERR_INVALIDCALL;
+    return pe_tex_unlock_2d(slots_[face * levels_ + lvl], dev_h_, res_h_, lvl, face);
+}
+
+HRESULT STDMETHODCALLTYPE CubeTextureObject::AddDirtyRect(D3DCUBEMAP_FACES, const RECT *) {
+    return D3D_OK;
+}
+
 } // namespace d3d8::pe
