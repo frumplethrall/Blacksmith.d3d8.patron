@@ -77,4 +77,95 @@ void vs_write_dst(VsState &s, uint32_t tok, ValueId val) noexcept {
     *slot = cur;
 }
 
+struct VsInst {
+    uint32_t dst, src[3];
+};
+using VsOpFn = void (*)(VsState &, const VsInst &) noexcept;
+void vs_nop(VsState &, const VsInst &) noexcept {}
+void vs_mov(VsState &s, const VsInst &in) noexcept { vs_write_dst(s, in.dst, vs_read_src(s, in.src[0])); }
+template <Op K>
+void vs_bin(VsState &s, const VsInst &in) noexcept {
+    vs_write_dst(s, in.dst, s.b.binop(K, vs_read_src(s, in.src[0]), vs_read_src(s, in.src[1])));
+}
+void vs_mad(VsState &s, const VsInst &in) noexcept {
+    ValueId p = s.b.binop(Op::FMul, vs_read_src(s, in.src[0]), vs_read_src(s, in.src[1]));
+    vs_write_dst(s, in.dst, s.b.binop(Op::FAdd, p, vs_read_src(s, in.src[2])));
+}
+void vs_rcp(VsState &s, const VsInst &in) noexcept {
+    ValueId r = s.b.binop(Op::FDiv, s.m.c_float(1.0f), s.b.extract_elt(vs_read_src(s, in.src[0]), 0u));
+    vs_write_dst(s, in.dst, splat_scalar(s.m, s.b, r, 4u));
+}
+void vs_rsq(VsState &s, const VsInst &in) noexcept {
+    ValueId x = s.b.air_unary("air.fabs.f32", s.b.extract_elt(vs_read_src(s, in.src[0]), 0u), true);
+    ValueId r = s.b.air_unary("air.fast_rsqrt.f32", fmax_s(s.b, x, s.m.c_float(1e-30f)), true);
+    vs_write_dst(s, in.dst, splat_scalar(s.m, s.b, r, 4u));
+}
+template <uint32_t N>
+void vs_dot(VsState &s, const VsInst &in) noexcept {
+    ValueId d = emit_fdot(s.m, s.b, vs_read_src(s, in.src[0]), vs_read_src(s, in.src[1]), N);
+    vs_write_dst(s, in.dst, splat_scalar(s.m, s.b, d, 4u));
+}
+void vs_min(VsState &s, const VsInst &in) noexcept {
+    vs_write_dst(s, in.dst, fmin_v4(s.b, vs_read_src(s, in.src[0]), vs_read_src(s, in.src[1])));
+}
+void vs_max(VsState &s, const VsInst &in) noexcept {
+    vs_write_dst(s, in.dst, fmax_v4(s.b, vs_read_src(s, in.src[0]), vs_read_src(s, in.src[1])));
+}
+template <FCmpPred P>
+void vs_cmp(VsState &s, const VsInst &in) noexcept {
+    ValueId a = vs_read_src(s, in.src[0]), c = vs_read_src(s, in.src[1]);
+    ValueId out = s.m.c_undef(s.m.ty_f4());
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        ValueId cond = s.b.fcmp(P, s.b.extract_elt(a, i), s.b.extract_elt(c, i));
+        out = s.b.insert_elt(out, s.b.select(cond, s.m.c_float(1.0f), s.m.c_float(0.0f)), i);
+    }
+    vs_write_dst(s, in.dst, out);
+}
+void vs_exp(VsState &s, const VsInst &in) noexcept {
+    ValueId x = s.b.extract_elt(vs_read_src(s, in.src[0]), 0u);
+    ValueId fl = s.b.air_unary("air.floor.f32", x, true);
+    ValueId efl = s.b.air_unary("air.fast_exp2.f32", fl, true);
+    ValueId ex = s.b.air_unary("air.fast_exp2.f32", x, true);
+    vs_write_dst(s, in.dst, s.b.make_f4(efl, s.b.binop(Op::FSub, x, fl), ex, s.m.c_float(1.0f)));
+}
+void vs_log(VsState &s, const VsInst &in) noexcept {
+    ValueId x = s.b.air_unary("air.fabs.f32", s.b.extract_elt(vs_read_src(s, in.src[0]), 0u), true);
+    ValueId safe = fmax_s(s.b, x, s.m.c_float(1e-30f));
+    ValueId lg = s.b.air_unary("air.fast_log2.f32", safe, true);
+    ValueId fl = s.b.air_unary("air.floor.f32", lg, true);
+    ValueId mant = s.b.binop(Op::FDiv, safe, s.b.air_unary("air.fast_exp2.f32", fl, true));
+    vs_write_dst(s, in.dst, s.b.make_f4(fl, mant, lg, s.m.c_float(1.0f)));
+}
+void vs_lit(VsState &s, const VsInst &in) noexcept {
+    ValueId v = vs_read_src(s, in.src[0]);
+    ValueId x = s.b.extract_elt(v, 0u), y = s.b.extract_elt(v, 1u), w = s.b.extract_elt(v, 3u);
+    ValueId pw = fmin_s(s.b, fmax_s(s.b, w, s.m.c_float(-128.0f)), s.m.c_float(128.0f));
+    ValueId sp = s.b.air_binary("air.fast_powr.f32", fmax_s(s.b, y, s.m.c_float(1e-20f)), pw, true);
+    ValueId ok = s.b.binop(Op::And, s.b.fcmp(FCmpPred::OGt, x, s.m.c_float(0.0f)),
+                           s.b.fcmp(FCmpPred::OGt, y, s.m.c_float(0.0f)));
+    vs_write_dst(s, in.dst, s.b.make_f4(s.m.c_float(1.0f), fmax_s(s.b, x, s.m.c_float(0.0f)),
+                                        s.b.select(ok, sp, s.m.c_float(0.0f)), s.m.c_float(1.0f)));
+}
+void vs_dst(VsState &s, const VsInst &in) noexcept {
+    ValueId a = vs_read_src(s, in.src[0]), c = vs_read_src(s, in.src[1]);
+    ValueId y = s.b.binop(Op::FMul, s.b.extract_elt(a, 1u), s.b.extract_elt(c, 1u));
+    vs_write_dst(s, in.dst, s.b.make_f4(s.m.c_float(1.0f), y, s.b.extract_elt(a, 2u), s.b.extract_elt(c, 3u)));
+}
+void vs_frc(VsState &s, const VsInst &in) noexcept {
+    ValueId v = vs_read_src(s, in.src[0]), out = s.m.c_undef(s.m.ty_f4());
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        ValueId c = s.b.extract_elt(v, i);
+        out = s.b.insert_elt(out, s.b.binop(Op::FSub, c, s.b.air_unary("air.floor.f32", c, true)), i);
+    }
+    vs_write_dst(s, in.dst, out);
+}
+template <uint32_t Dim, uint32_t Rows>
+void vs_mat(VsState &s, const VsInst &in) noexcept {
+    ValueId a = vs_read_src(s, in.src[0]), out = s.m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
+    for (uint32_t row = 0u; row < Rows; ++row) {
+        out = s.b.insert_elt(out, emit_fdot(s.m, s.b, a, vs_read_reg(s, in.src[1], row), Dim), row);
+    }
+    vs_write_dst(s, in.dst, out);
+}
+
 } // namespace d3d8::kit
