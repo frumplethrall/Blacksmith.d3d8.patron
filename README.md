@@ -22,10 +22,13 @@ make test     # run audit self-tests, live Metal 4 host RPC/batch test, and i386
 make install  # install audited bundle into ~/Library/Application Support/Blacksmith/Patrons/
 ```
 
-### Kind 2 Modules Active Now
-- **`include/p_d3d8_wire.h` / `include/p_d3d8_contract.h`** — Sealed pure-C23 fixed-layout POD wire structs (`P_D3D8_OP_PING`, `P_D3D8_OP_BATCH_NOOP`, DX8.0 `120` & DX8.1 `220` tokens) and `"d3d8.v1"` Patron service contract.
-- **`src/p_d3d8_raii.hpp`, `src/p_d3d8_rpc.{hpp,cpp}`, `src/p_d3d8_patron.cpp`** — Freestanding C++20 Bellows RAII lock guard, O(1) `constexpr` RPC dispatch table with 8-byte-aligned batch stream execution, and Forge `"driver.d3d8"` + `"guest.rpc.d3d8"` capability registration.
-- **`wine/d3d8_pe/`** — Freestanding C++20 32-bit `d3d8.dll` COM base (`ComObject<Iface, Derived>`), direct SDK Wine/Display bridge (`DllMain`, `DisplayHook`), `IDirect3D8` COM shell, and official DirectX 8.0/8.1 exports (`Direct3DCreate8`, `ValidateVertexShader`, `ValidatePixelShader`, `DebugSetMute`).
+### Kind 2 & Kind 3 Modules Active Now
+- **`include/p_d3d8_wire.h` / `include/p_d3d8_contract.h`** — Sealed pure-C23 fixed-layout POD wire contract covering bridge handshake/batching, Group A adapter/caps/mode/format queries (`10..18`), Group B device/swapchain/reset/present/gamma lifecycle (`20..28`), all 43 official DX8.0/8.1 `D3DFORMAT` constants, and `"d3d8.v1"` service ABI.
+- **`src/p_d3d8_formats.hpp`, `src/p_d3d8_caps.{hpp,cpp}`** — Single-source `constexpr` table of all 39 DX8.0/8.1 pixel formats (with `consteval` uniqueness check) and Temper-backed `CapsOracle` (`ps_1_3` for DX8.0 `120`, `ps_1_4` + `DYNAMICTEXTURES` for DX8.1 `220`, clamped display modes, table-driven `Check*` queries).
+- **`src/p_d3d8_device.{hpp,cpp}`** — Move-only RAII `ForgeTexGuard` and `DeviceMgr` implementing Metal 4 backbuffer/depth allocation, `Reset` validation (failing when additional swapchains or `D3DPOOL_DEFAULT` resources remain live), `Present`, additional swapchains, and per-swapchain 256-entry RGB gamma LUTs over Forge doorways.
+- **`src/p_d3d8_raii.hpp`, `src/p_d3d8_rpc.{hpp,cpp}`, `src/p_d3d8_patron.cpp`** — Freestanding C++20 Bellows RAII lock guard, O(1) `constexpr` RPC dispatch table (20 live opcodes + 8-byte batch walker), Forge doorway resolution (`resource`, `display`, `sync`, `window`, `temper`), and `"d3d8"` `"0.3.0.0"` active-Patron announcement.
+- **`wine/d3d8_pe/`** — Freestanding C++20 32-bit `d3d8.dll` COM base (`ComObject<Iface, Derived>`), shared Win32-to-wire converters (`d3d8_pe_conv`), `IDirect3D8`, `IDirect3DDevice8` (all 97 COM slots), `IDirect3DSwapChain8`, `IDirect3DSurface8`, `DisplayHook`, and official DirectX 8.0/8.1 exports (`Direct3DCreate8`, `ValidateVertexShader`, `ValidatePixelShader`, `DebugSetMute`).
+- **`tests/`** — Live Metal 4 GPU host suites (`test_p_d3d8_kind2_host.c`, `test_p_d3d8_kind3_gpu.c` under `MTL_DEBUG_LAYER=1 BS_CORE_STRICT=1`) and 32-bit Win32 PE COM smoke test (`tests/win32/test_d3d8_pe_kind2.c`).
 
 ## Box Documentation Rules
 
