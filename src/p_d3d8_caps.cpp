@@ -81,6 +81,10 @@ bs_display_metrics_t CapsOracle::query_metrics() const noexcept {
     if (win_svc_ && win_svc_->get_display_metrics) {
         win_svc_->get_display_metrics(win_svc_->ctx, &m);
     }
+    if (m.headless != 0u && m.display_w <= 640u && m.display_h <= 480u) {
+        m.display_w = kDefaultW;
+        m.display_h = kDefaultH;
+    }
     if (m.display_w == 0u) m.display_w = kDefaultW;
     if (m.display_h == 0u) m.display_h = kDefaultH;
     if (m.refresh_hz == 0u) m.refresh_hz = kDefaultHz;
