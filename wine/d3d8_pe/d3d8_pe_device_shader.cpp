@@ -162,4 +162,63 @@ HRESULT STDMETHODCALLTYPE DeviceObject::CreateVertexShader(const DWORD *decl, co
     return D3D_OK;
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::SetVertexShader(DWORD h) {
+    p_d3d8_wire_handle_req_t req{dev_h_, h};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_VS_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShader(DWORD *h) {
+    if (!h) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, 0xFFFFFFFFu};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_VS_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *h = rep.value;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::DeleteVertexShader(DWORD h) {
+    p_d3d8_wire_handle_req_t req{dev_h_, h};
+    p_d3d8_wire_status_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_VS_DESTROY, req, rep)) return D3DERR_INVALIDCALL;
+    ShaderNode **pp = &sh_head_;
+    while (*pp) {
+        if (!(*pp)->is_ps && (*pp)->handle == h) {
+            ShaderNode *dead = *pp;
+            *pp = dead->next;
+            if (dead->decl_copy) HeapFree(GetProcessHeap(), 0u, dead->decl_copy);
+            if (dead->func_copy) HeapFree(GetProcessHeap(), 0u, dead->func_copy);
+            HeapFree(GetProcessHeap(), 0u, dead);
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetVertexShaderConstant(DWORD reg, const void *data,
+                                                                DWORD cnt) {
+    return set_const_rpc(dev_h_, P_D3D8_OP_VS_SET_CONST, 96u, reg, data, cnt);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderConstant(DWORD reg, void *data, DWORD cnt) {
+    return get_const_rpc(dev_h_, P_D3D8_OP_VS_GET_CONST, 96u, reg, data, cnt);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderDeclaration(DWORD h, void *data, DWORD *sz) {
+    for (ShaderNode *n = sh_head_; n; n = n->next) {
+        if (!n->is_ps && n->handle == h) return copy_blob_out(n->decl_copy, n->decl_bytes, data, sz);
+    }
+    return D3DERR_INVALIDCALL;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetVertexShaderFunction(DWORD h, void *data, DWORD *sz) {
+    for (ShaderNode *n = sh_head_; n; n = n->next) {
+        if (!n->is_ps && n->handle == h) return copy_blob_out(n->func_copy, n->func_bytes, data, sz);
+    }
+    return D3DERR_INVALIDCALL;
+}
+
 } // namespace d3d8::pe
