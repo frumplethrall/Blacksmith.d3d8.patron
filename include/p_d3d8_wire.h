@@ -88,6 +88,35 @@ enum p_d3d8_wire_op {
     P_D3D8_OP_VS_BIND           = 53u,
     P_D3D8_OP_PS_BIND           = 54u,
     P_D3D8_OP_SHADER_WARM       = 55u,
+    P_D3D8_OP_SCENE_BEGIN       = 60u,
+    P_D3D8_OP_SCENE_END         = 61u,
+    P_D3D8_OP_CLEAR             = 62u,
+    P_D3D8_OP_RS_SET            = 63u,
+    P_D3D8_OP_RS_GET            = 64u,
+    P_D3D8_OP_TSS_SET           = 65u,
+    P_D3D8_OP_TSS_GET           = 66u,
+    P_D3D8_OP_XFORM_SET         = 67u,
+    P_D3D8_OP_XFORM_GET         = 68u,
+    P_D3D8_OP_VIEWPORT_SET      = 69u,
+    P_D3D8_OP_VIEWPORT_GET      = 70u,
+    P_D3D8_OP_MATERIAL_SET      = 71u,
+    P_D3D8_OP_MATERIAL_GET      = 72u,
+    P_D3D8_OP_LIGHT_SET         = 73u,
+    P_D3D8_OP_LIGHT_GET         = 74u,
+    P_D3D8_OP_LIGHT_ENABLE      = 75u,
+    P_D3D8_OP_CLIP_PLANE_SET    = 76u,
+    P_D3D8_OP_CLIP_PLANE_GET    = 77u,
+    P_D3D8_OP_TEX_BIND          = 78u,
+    P_D3D8_OP_STREAM_SET        = 79u,
+    P_D3D8_OP_INDICES_SET       = 80u,
+    P_D3D8_OP_SB_CMD            = 81u,
+    P_D3D8_OP_DRAW_PRIM         = 82u,
+    P_D3D8_OP_DRAW_INDEXED      = 83u,
+    P_D3D8_OP_DRAW_PRIM_UP      = 84u,
+    P_D3D8_OP_DRAW_INDEXED_UP   = 85u,
+    P_D3D8_OP_PROCESS_VERTICES  = 86u,
+    P_D3D8_OP_PATCH_DRAW        = 87u,
+    P_D3D8_OP_READBACK_RT       = 88u,
     P_D3D8_OP_MAX               = 100u
 };
 
@@ -432,5 +461,7 @@ static_assert(sizeof(p_d3d8_wire_shader_warm_req_t) == 32u, "shader_warm_req mus
 #ifdef __cplusplus
 }
 #endif
+
+#include "p_d3d8_wire_draw.h"
 
 #endif /* P_D3D8_WIRE_H */
