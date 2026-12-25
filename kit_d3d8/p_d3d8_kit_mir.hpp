@@ -240,6 +240,48 @@ inline ValueId unpack_bgra8(Module &m, Builder &b, ValueId u32_val) noexcept {
     return b.make_f4(lane(16), lane(8), lane(0), lane(24));
 }
 
+inline TypeId make_vs_out_schema(Module &m, uint32_t clip_mask, bool with_psize,
+                                 bs_mem::Vec<OutputMeta> &outs) noexcept {
+    static constexpr const char *kTcSem[8] = {
+        "user(locn3)", "user(locn4)", "user(locn5)", "user(locn6)",
+        "user(locn7)", "user(locn8)", "user(locn9)", "user(locn10)",
+    };
+    bs_mem::Vec<TypeId> flds;
+    flds.push_back(m.ty_f4());
+    outs.push_back(om_pos());
+    flds.push_back(m.ty_f4());
+    outs.push_back(om_vout("user(locn0)", "float4", "diff"));
+    flds.push_back(m.ty_f4());
+    outs.push_back(om_vout("user(locn1)", "float4", "spec"));
+    flds.push_back(m.ty_float());
+    outs.push_back(om_vout("user(locn2)", "float", "fog"));
+    for (uint32_t t = 0u; t < 8u; ++t) {
+        flds.push_back(m.ty_f4());
+        outs.push_back(om_vout(kTcSem[t], "float4", "tc"));
+    }
+    if (with_psize) {
+        flds.push_back(m.ty_float());
+        outs.push_back(om_psize());
+    }
+    if (clip_mask != 0u) {
+        flds.push_back(m.ty_array(m.ty_float(), 6u));
+        outs.push_back(om_clip_dist(6u));
+    }
+    return m.ty_struct(flds, false);
+}
+
+inline ValueId emit_clip_dists(Module &m, Builder &b, ValueId vs_u,
+                               ValueId pos, uint32_t clip_mask) noexcept {
+    ValueId cd = m.c_undef(m.ty_array(m.ty_float(), 6u));
+    for (uint32_t p = 0u; p < 6u; ++p) {
+        int32_t po = static_cast<int32_t>(offsetof(FfpVsUniforms, clip_planes) + p * 16u);
+        ValueId pl = emit_buf_load(m, b, vs_u, 2u, m.c_i32(po), m.ty_f4(), 16u);
+        ValueId dv = ((clip_mask & (1u << p)) != 0u) ? emit_fdot(m, b, pos, pl, 4u) : m.c_float(1.0f);
+        cd = b.insert_val(cd, dv, p);
+    }
+    return cd;
+}
+
 bool    decode_fvf_layout(uint32_t fvf, VtxDeclLayout &out) noexcept;
 bool    decode_vdecl_layout(const uint32_t *tokens, uint32_t dwords, VtxDeclLayout &out) noexcept;
 ValueId emit_pull_vtx_attr(Module &m, Builder &b, ValueId ab, ValueId vs_u,
