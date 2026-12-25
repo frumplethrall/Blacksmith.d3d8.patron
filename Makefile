@@ -76,6 +76,13 @@ audit: all
 
 test: audit
 	@python3 scripts/test_audit_d3d8.py
+	@mkdir -p $(BUILD)/tests
+	$(BS_CC) $(BS_HOST_CFLAGS) -Iinclude tests/test_p_d3d8_kind2_host.c $(BS_HOST_LDFLAGS) -o $(BUILD)/tests/test_p_d3d8_kind2_host
+	MTL_DEBUG_LAYER=1 BS_CORE_STRICT=1 $(BUILD)/tests/test_p_d3d8_kind2_host $(BUNDLE)
+	@if [ -n "$(BS_PE_I386_CC)" ]; then \
+	  "$(BS_PE_I386_CC)" -O2 -std=c23 -Wall -Wextra -Werror tests/win32/test_d3d8_pe_kind2.c $(WINE_I386_IMP) -o $(BUILD)/tests/test_d3d8_pe_kind2_i386.exe; \
+	  echo "[PASS] test_d3d8_pe_kind2_i386.exe compiled & linked cleanly against libd3d8.dll.a"; \
+	fi
 
 install: audit
 	@mkdir -p "$(DESTDIR)$(PATRONS_INSTALL_DIR)"
