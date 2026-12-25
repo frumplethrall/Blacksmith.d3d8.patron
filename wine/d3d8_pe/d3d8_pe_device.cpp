@@ -58,7 +58,7 @@ HRESULT STDMETHODCALLTYPE DeviceObject::GetDirect3D(IDirect3D8 **out_d3d) {
 HRESULT STDMETHODCALLTYPE DeviceObject::GetDeviceCaps(D3DCAPS8 *out_caps) {
     if (!out_caps) return D3DERR_INVALIDCALL;
     p_d3d8_wire_caps_req_t req{sdk_version_, adapter_, static_cast<uint32_t>(dev_type_), 0u};
-    p_d3d8_wire_caps_rep_t rep{};
+    p_d3d8_wire_caps_rep_t rep;
     if (!rpc_call(P_D3D8_OP_GET_CAPS, req, rep)) return D3DERR_INVALIDCALL;
     if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
     caps_from_wire(rep, *out_caps);
@@ -97,6 +97,107 @@ WINBOOL STDMETHODCALLTYPE DeviceObject::ShowCursor(WINBOOL show) {
     WINBOOL prev = cursor_visible_;
     cursor_visible_ = show ? TRUE : FALSE;
     return prev;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS *pp,
+                                                                  IDirect3DSwapChain8 **out_sc) {
+    if (!pp || !out_sc) return D3DERR_INVALIDCALL;
+    *out_sc = nullptr;
+    p_d3d8_wire_dev_reset_req_t req{dev_h_, 0u, {}};
+    pp_to_wire(*pp, focus_wnd_, req.pp);
+    p_d3d8_wire_dev_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_SWAPCHAIN_CREATE, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    pp_from_wire(rep.resolved_pp, *pp);
+    SwapChainInit init{this, dev_h_, rep.sc_h, rep.bb_h, *pp, focus_wnd_};
+    SwapChainObject *sc = create_com<SwapChainObject>(init);
+    if (!sc) return E_OUTOFMEMORY;
+    *out_sc = sc;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::Reset(D3DPRESENT_PARAMETERS *pp) {
+    if (!pp) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_dev_reset_req_t req{dev_h_, 0u, {}};
+    pp_to_wire(*pp, focus_wnd_, req.pp);
+    p_d3d8_wire_dev_rep_t rep{};
+    if (!rpc_call(P_D3D8_OP_DEV_RESET, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    pp_from_wire(rep.resolved_pp, *pp);
+    pp_ = *pp;
+    sc_h_ = rep.sc_h;
+    bb_h_ = rep.bb_h;
+    ds_h_ = rep.ds_h;
+    HWND wnd = pp_.hDeviceWindow ? pp_.hDeviceWindow : focus_wnd_;
+    uint32_t no_vsync =
+        (pp_.FullScreen_PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE) ? 1u : 0u;
+    display_.resize(wnd, pp_.BackBufferWidth, pp_.BackBufferHeight, no_vsync);
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::Present(const RECT *src, const RECT *dst,
+                                                HWND override_wnd, const RGNDATA *) {
+    p_d3d8_wire_present_req_t req;
+    p_d3d8_wire_status_rep_t rep{};
+    present_to_wire(dev_h_, 0u, src, dst, override_wnd, req);
+    if (!rpc_call(P_D3D8_OP_DEV_PRESENT, req, rep)) return D3DERR_DEVICELOST;
+    display_.present(override_wnd);
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetBackBuffer(UINT idx, D3DBACKBUFFER_TYPE type,
+                                                      IDirect3DSurface8 **out_surf) {
+    if (!out_surf) return D3DERR_INVALIDCALL;
+    *out_surf = nullptr;
+    if (type != D3DBACKBUFFER_TYPE_MONO || idx >= pp_.BackBufferCount) return D3DERR_INVALIDCALL;
+    D3DSURFACE_DESC desc{};
+    desc.Format = pp_.BackBufferFormat;
+    desc.Type = D3DRTYPE_SURFACE;
+    desc.Usage = D3DUSAGE_RENDERTARGET;
+    desc.Pool = D3DPOOL_DEFAULT;
+    desc.MultiSampleType = pp_.MultiSampleType;
+    desc.Width = pp_.BackBufferWidth;
+    desc.Height = pp_.BackBufferHeight;
+    SurfaceInit init{this, nullptr, bb_h_, desc};
+    SurfaceObject *surf = create_com<SurfaceObject>(init);
+    if (!surf) return E_OUTOFMEMORY;
+    *out_surf = surf;
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetRasterStatus(D3DRASTER_STATUS *st) {
+    if (!st) return D3DERR_INVALIDCALL;
+    st->InVBlank = FALSE;
+    st->ScanLine = 0u;
+    return D3D_OK;
+}
+
+void STDMETHODCALLTYPE DeviceObject::SetGammaRamp(DWORD flags, const D3DGAMMARAMP *ramp) {
+    if (!ramp) return;
+    p_d3d8_wire_gamma_t req;
+    req.dev_h = dev_h_;
+    req.sc_h = 0u;
+    req.flags = flags;
+    req.reserved = 0u;
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        req.red[i] = ramp->red[i];
+        req.green[i] = ramp->green[i];
+        req.blue[i] = ramp->blue[i];
+    }
+    p_d3d8_wire_status_rep_t rep{};
+    rpc_call(P_D3D8_OP_DEV_SET_GAMMA, req, rep);
+}
+
+void STDMETHODCALLTYPE DeviceObject::GetGammaRamp(D3DGAMMARAMP *out_ramp) {
+    if (!out_ramp) return;
+    p_d3d8_wire_handle_req_t req{dev_h_, 0u};
+    p_d3d8_wire_gamma_t rep;
+    if (!rpc_call(P_D3D8_OP_DEV_GET_GAMMA, req, rep)) return;
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        out_ramp->red[i] = rep.red[i];
+        out_ramp->green[i] = rep.green[i];
+        out_ramp->blue[i] = rep.blue[i];
+    }
 }
 
 } // namespace d3d8::pe
