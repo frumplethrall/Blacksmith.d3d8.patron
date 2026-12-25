@@ -96,4 +96,51 @@ HRESULT PrivateDataStore::erase(REFGUID guid) noexcept {
     return D3D_OK;
 }
 
+HRESULT PrivateDataStore::set(REFGUID guid, const void *data, DWORD size, DWORD flags) noexcept {
+    if (!data) return D3DERR_INVALIDCALL;
+    if ((flags & D3DSPD_IUNKNOWN) != 0u && size != sizeof(IUnknown *)) return D3DERR_INVALIDCALL;
+    erase(guid);
+    auto *n = static_cast<Node *>(bs_wine_patron_calloc(1u, sizeof(Node)));
+    if (!n) return E_OUTOFMEMORY;
+    bs_wine_patron_copy(&n->guid, &guid, sizeof(GUID));
+    if ((flags & D3DSPD_IUNKNOWN) != 0u) {
+        auto *unk = const_cast<IUnknown *>(static_cast<const IUnknown *>(data));
+        unk->AddRef();
+        n->data = unk;
+    } else {
+        n->data = bs_wine_patron_calloc(1u, size ? size : 1u);
+        if (!n->data) {
+            bs_wine_patron_free(n);
+            return E_OUTOFMEMORY;
+        }
+        if (size) bs_wine_patron_copy(n->data, data, size);
+    }
+    n->size = size;
+    n->flags = flags;
+    n->next = head_;
+    head_ = n;
+    return D3D_OK;
+}
+
+HRESULT PrivateDataStore::get(REFGUID guid, void *data, DWORD *size) const noexcept {
+    if (!size) return D3DERR_INVALIDCALL;
+    for (const Node *n = head_; n; n = n->next) {
+        if (!guid_eq(n->guid, guid)) continue;
+        if (*size < n->size || !data) {
+            *size = n->size;
+            return D3DERR_MOREDATA;
+        }
+        if ((n->flags & D3DSPD_IUNKNOWN) != 0u) {
+            auto *unk = static_cast<IUnknown *>(n->data);
+            if (unk) unk->AddRef();
+            *static_cast<IUnknown **>(data) = unk;
+        } else if (n->size) {
+            bs_wine_patron_copy(data, n->data, n->size);
+        }
+        *size = n->size;
+        return D3D_OK;
+    }
+    return D3DERR_NOTFOUND;
+}
+
 } // namespace d3d8::pe
