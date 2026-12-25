@@ -10,7 +10,7 @@
 namespace d3d8 {
 
 DrawEngine::DrawEngine(const DrawDeps &deps) noexcept
-    : deps_(deps), lock_(BS_LOCK_INIT), impl_(bs_mem::make_unique<Impl>()) {}
+    : deps_(deps), lock_(BS_LOCK_INIT), impl_(bs_mem::make_unique<DrawImpl>()) {}
 
 DrawEngine::~DrawEngine() noexcept {
     if (!impl_) return;
@@ -54,14 +54,14 @@ DrawEngine::~DrawEngine() noexcept {
     }
 }
 
-uint64_t DrawEngine::Impl::retire_serial(const DrawDeps &d) const noexcept {
+uint64_t DrawImpl::retire_serial(const DrawDeps &d) const noexcept {
     if (d.sync_svc && d.sync_svc->vt && d.sync_svc->vt->submitted_serial) {
         return d.sync_svc->vt->submitted_serial(d.sync_svc->sync);
     }
     return 0ull;
 }
 
-bool DrawEngine::Impl::ensure_gpu_init(const DrawDeps &d) noexcept {
+bool DrawImpl::ensure_gpu_init(const DrawDeps &d) noexcept {
     if (gpu_ready) return true;
     if (!d.forge_svc || !d.res_svc || !d.res_svc->vt) return false;
     if (bs_forge_binding_resolve_v1(&bind_vt) != 0) return false;
@@ -127,7 +127,7 @@ bool ds_desc_eq(const bs_core_ds_stencil_desc_t &a, const bs_core_ds_stencil_des
 
 } // namespace
 
-bool DrawEngine::Impl::tongs_upload(const DrawDeps &d, const void *src, uint32_t bytes,
+bool DrawImpl::tongs_upload(const DrawDeps &d, const void *src, uint32_t bytes,
                                     bs_buf_id &out_buf, uint32_t &out_off) noexcept {
     if (!ensure_gpu_init(d) || !src || bytes == 0u || !d.res_svc || !d.res_svc->vt->update_buf)
         return false;
@@ -142,7 +142,7 @@ bool DrawEngine::Impl::tongs_upload(const DrawDeps &d, const void *src, uint32_t
     return true;
 }
 
-bs_pso_id DrawEngine::Impl::get_pso(const DrawDeps &d, const PsoKey &k,
+bs_pso_id DrawImpl::get_pso(const DrawDeps &d, const PsoKey &k,
                                     const char *vs_e, const char *fs_e) noexcept {
     for (size_t i = 0u; i < psos.size(); ++i) {
         if (psos[i] && pso_key_eq(psos[i]->key, k)) return psos[i]->id;
@@ -176,7 +176,7 @@ bs_pso_id DrawEngine::Impl::get_pso(const DrawDeps &d, const PsoKey &k,
     return pid;
 }
 
-bs_ds_id DrawEngine::Impl::get_ds(const DrawDeps &d, const bs_core_ds_stencil_desc_t &desc) noexcept {
+bs_ds_id DrawImpl::get_ds(const DrawDeps &d, const bs_core_ds_stencil_desc_t &desc) noexcept {
     for (size_t i = 0u; i < dss.size(); ++i) {
         if (dss[i] && ds_desc_eq(dss[i]->desc, desc)) return dss[i]->id;
     }
@@ -192,7 +192,7 @@ bs_ds_id DrawEngine::Impl::get_ds(const DrawDeps &d, const bs_core_ds_stencil_de
     return dsid;
 }
 
-bs_smp_id DrawEngine::Impl::get_smp(const DrawDeps &d, const bs_core_sampler_desc_t &desc) noexcept {
+bs_smp_id DrawImpl::get_smp(const DrawDeps &d, const bs_core_sampler_desc_t &desc) noexcept {
     uint32_t bb = __builtin_bit_cast(uint32_t, desc.lod_bias);
     uint32_t mn = __builtin_bit_cast(uint32_t, desc.lod_min);
     uint32_t mx = __builtin_bit_cast(uint32_t, desc.lod_max);
@@ -219,7 +219,7 @@ bs_smp_id DrawEngine::Impl::get_smp(const DrawDeps &d, const bs_core_sampler_des
     return sid;
 }
 
-DevDrawCtx *DrawEngine::Impl::find_or_create_dev(const DrawDeps &d, uint32_t dev_h) noexcept {
+DevDrawCtx *DrawImpl::find_or_create_dev(const DrawDeps &d, uint32_t dev_h) noexcept {
     for (size_t i = 0u; i < devs.size(); ++i) {
         if (devs[i] && devs[i]->dev_h == dev_h) return devs[i].get();
     }
@@ -232,7 +232,7 @@ DevDrawCtx *DrawEngine::Impl::find_or_create_dev(const DrawDeps &d, uint32_t dev
     return ptr;
 }
 
-bool DrawEngine::Impl::resolve_targets(const DrawDeps &d, uint32_t dev_h,
+bool DrawImpl::resolve_targets(const DrawDeps &d, uint32_t dev_h,
                                        PassTargets &out) noexcept {
     bs_mem::zero_obj(out);
     if (!d.devs) return false;

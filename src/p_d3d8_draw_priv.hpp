@@ -62,7 +62,7 @@ struct DevDrawCtx {
     uint32_t                clr_stencil = 0u;
 };
 
-struct DrawEngine::Impl {
+struct DrawImpl {
     bs_tongs_t                    *tongs = nullptr;
     bs_forge_binding_contract_v1_t bind_vt{};
     bs_tongs_stream_t             *tongs_stream = nullptr;

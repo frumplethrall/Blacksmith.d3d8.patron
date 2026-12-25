@@ -25,6 +25,7 @@ class DeviceMgr;
 class ResourceMgr;
 class ShaderMgr;
 class StateMgr;
+struct DrawImpl;
 
 struct DrawDeps {
     const bs_forge_services_v1_t         *forge_svc;
@@ -58,11 +59,9 @@ public:
     void destroy_device_draw(uint32_t dev_h) noexcept;
 
 private:
-    struct Impl;
-
-    DrawDeps             deps_;
-    mutable bs_lock_t    lock_;
-    bs_mem::Unique<Impl> impl_;
+    DrawDeps                 deps_;
+    mutable bs_lock_t        lock_;
+    bs_mem::Unique<DrawImpl> impl_;
 };
 
 } // namespace d3d8
