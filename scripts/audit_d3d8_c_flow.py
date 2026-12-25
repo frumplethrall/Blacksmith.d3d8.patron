@@ -22,7 +22,7 @@ ELSE_IF_RE = re.compile(r"\s*else\s+if\s*\(")
 CASE_RE = re.compile(r"\bcase\b")
 C_BOOL_PARAM_RE = re.compile(r"\b(?:bool|_Bool|BOOL)\b")
 ACCESS_LBL_RE = re.compile(r"^(?:public|private|protected)\s*:\s*")
-CTOR_INIT_RE = re.compile(r"\)\s*(?<!:):(?!:)[\s\S]*$")
+CTOR_INIT_RE = re.compile(r"\)\s*(?:noexcept\s*)?(?<!:):(?!:)[\s\S]*$")
 CONTAINER_RE = re.compile(r"\b(?:namespace|extern|class|struct|union)\b")
 ENUM_RE = re.compile(r"\benum\b")
 
