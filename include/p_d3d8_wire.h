@@ -151,9 +151,90 @@ typedef struct p_d3d8_wire_noop_req {
     uint32_t reserved;
 } p_d3d8_wire_noop_req_t;
 
+/* Group A (10..18): adapter identity, display modes, caps & format checks. */
+typedef struct p_d3d8_wire_status_rep {
+    int32_t  status;
+    uint32_t value;
+} p_d3d8_wire_status_rep_t;
+
+typedef struct p_d3d8_wire_caps_req {
+    uint32_t sdk_version;
+    uint32_t adapter;
+    uint32_t dev_type;
+    uint32_t reserved;
+} p_d3d8_wire_caps_req_t;
+
+typedef struct p_d3d8_wire_caps_rep {
+    int32_t  status;
+    uint32_t dev_type;
+    uint32_t adapter;
+    uint32_t caps;
+    uint32_t caps2;
+    uint32_t dev_caps;
+    uint32_t prim_misc_caps;
+    uint32_t raster_caps;
+    uint32_t zcmp_caps;
+    uint32_t src_blend_caps;
+    uint32_t dst_blend_caps;
+    uint32_t alpha_cmp_caps;
+    uint32_t shade_caps;
+    uint32_t tex_caps;
+    uint32_t tex_filter_caps;
+    uint32_t cube_filter_caps;
+    uint32_t vol_filter_caps;
+    uint32_t tex_addr_caps;
+    uint32_t vol_addr_caps;
+    uint32_t line_caps;
+    uint32_t max_tex_w;
+    uint32_t max_tex_h;
+    uint32_t max_vol_ext;
+    uint32_t max_tex_repeat;
+    uint32_t max_tex_aspect;
+    uint32_t max_aniso;
+    uint32_t stencil_caps;
+    uint32_t fvf_caps;
+    uint32_t tex_op_caps;
+    uint32_t max_tex_blend_stages;
+    uint32_t max_simul_tex;
+    uint32_t vtx_proc_caps;
+    uint32_t max_active_lights;
+    uint32_t max_clip_planes;
+    uint32_t max_vtx_blend_mats;
+    uint32_t max_vtx_blend_idx;
+    uint32_t max_prim_count;
+    uint32_t max_vertex_index;
+    uint32_t max_streams;
+    uint32_t max_stream_stride;
+    uint32_t vs_version;
+    uint32_t max_vs_consts;
+    uint32_t ps_version;
+    float    max_ps_value;
+    float    max_point_size;
+    float    max_vertex_w;
+} p_d3d8_wire_caps_rep_t;
+
+typedef struct p_d3d8_wire_adapter_id_rep {
+    int32_t  status;
+    uint32_t reserved0;
+    char     driver[64];
+    char     description[128];
+    uint64_t driver_version;
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t subsys_id;
+    uint32_t revision;
+    uint32_t whql_level;
+    uint32_t reserved1;
+    uint8_t  dev_guid[16];
+} p_d3d8_wire_adapter_id_rep_t;
+
 static_assert(sizeof(p_d3d8_wire_ping_req_t) == 8u, "ping_req must be 8 bytes");
 static_assert(sizeof(p_d3d8_wire_ping_rep_t) == 32u, "ping_rep must be 32 bytes");
 static_assert(sizeof(p_d3d8_wire_noop_req_t) == 8u, "noop_req must be 8 bytes");
+static_assert(sizeof(p_d3d8_wire_status_rep_t) == 8u, "status_rep must be 8 bytes");
+static_assert(sizeof(p_d3d8_wire_caps_req_t) == 16u, "caps_req must be 16 bytes");
+static_assert(sizeof(p_d3d8_wire_caps_rep_t) == 184u, "caps_rep must be 184 bytes");
+static_assert(sizeof(p_d3d8_wire_adapter_id_rep_t) == 248u, "adapter_id must be 248 bytes");
 
 #ifdef __cplusplus
 }
