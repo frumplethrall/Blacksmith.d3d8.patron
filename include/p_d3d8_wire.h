@@ -45,11 +45,89 @@ extern "C" {
  *   60..99 : Kind 6 render state, TSS, state blocks, draws & patches
  */
 enum p_d3d8_wire_op {
-    P_D3D8_OP_NONE       = 0u,
-    P_D3D8_OP_PING       = 1u,
-    P_D3D8_OP_BATCH_NOOP = 2u,
-    P_D3D8_OP_MAX        = 100u
+    P_D3D8_OP_NONE              = 0u,
+    P_D3D8_OP_PING              = 1u,
+    P_D3D8_OP_BATCH_NOOP        = 2u,
+    P_D3D8_OP_GET_CAPS          = 10u,
+    P_D3D8_OP_GET_ADAPTER_ID    = 11u,
+    P_D3D8_OP_GET_MODE_COUNT    = 12u,
+    P_D3D8_OP_ENUM_MODE         = 13u,
+    P_D3D8_OP_GET_CUR_MODE      = 14u,
+    P_D3D8_OP_CHECK_DEV_TYPE    = 15u,
+    P_D3D8_OP_CHECK_DEV_FMT     = 16u,
+    P_D3D8_OP_CHECK_DEPTH_MATCH = 17u,
+    P_D3D8_OP_CHECK_MULTISAMPLE = 18u,
+    P_D3D8_OP_DEV_CREATE        = 20u,
+    P_D3D8_OP_DEV_DESTROY       = 21u,
+    P_D3D8_OP_DEV_RESET         = 22u,
+    P_D3D8_OP_DEV_PRESENT       = 23u,
+    P_D3D8_OP_DEV_SET_GAMMA     = 24u,
+    P_D3D8_OP_DEV_GET_GAMMA     = 25u,
+    P_D3D8_OP_SWAPCHAIN_CREATE  = 26u,
+    P_D3D8_OP_SWAPCHAIN_DESTROY = 27u,
+    P_D3D8_OP_SWAPCHAIN_PRESENT = 28u,
+    P_D3D8_OP_MAX               = 100u
 };
+
+/* Official DirectX 8.0 / 8.1 D3DFORMAT enum values (portable, OS-neutral). */
+#define P_D3D8_FMT_UNKNOWN      0u
+#define P_D3D8_FMT_R8G8B8       20u
+#define P_D3D8_FMT_A8R8G8B8     21u
+#define P_D3D8_FMT_X8R8G8B8     22u
+#define P_D3D8_FMT_R5G6B5       23u
+#define P_D3D8_FMT_X1R5G5B5     24u
+#define P_D3D8_FMT_A1R5G5B5     25u
+#define P_D3D8_FMT_A4R4G4B4     26u
+#define P_D3D8_FMT_R3G3B2       27u
+#define P_D3D8_FMT_A8           28u
+#define P_D3D8_FMT_A8R3G3B2     29u
+#define P_D3D8_FMT_X4R4G4B4     30u
+#define P_D3D8_FMT_A2B10G10R10  31u
+#define P_D3D8_FMT_G16R16       34u
+#define P_D3D8_FMT_A8P8         40u
+#define P_D3D8_FMT_P8           41u
+#define P_D3D8_FMT_L8           50u
+#define P_D3D8_FMT_A8L8         51u
+#define P_D3D8_FMT_A4L4         52u
+#define P_D3D8_FMT_V8U8         60u
+#define P_D3D8_FMT_L6V5U5       61u
+#define P_D3D8_FMT_X8L8V8U8     62u
+#define P_D3D8_FMT_Q8W8V8U8     63u
+#define P_D3D8_FMT_V16U16       64u
+#define P_D3D8_FMT_W11V11U10    65u
+#define P_D3D8_FMT_A2W10V10U10  67u
+#define P_D3D8_FMT_UYVY         0x59565955u
+#define P_D3D8_FMT_YUY2         0x32595559u
+#define P_D3D8_FMT_DXT1         0x31545844u
+#define P_D3D8_FMT_DXT2         0x32545844u
+#define P_D3D8_FMT_DXT3         0x33545844u
+#define P_D3D8_FMT_DXT4         0x34545844u
+#define P_D3D8_FMT_DXT5         0x35545844u
+#define P_D3D8_FMT_D16_LOCKABLE 70u
+#define P_D3D8_FMT_D32          71u
+#define P_D3D8_FMT_D15S1        73u
+#define P_D3D8_FMT_D24S8        75u
+#define P_D3D8_FMT_D24X8        77u
+#define P_D3D8_FMT_D24X4S4      79u
+#define P_D3D8_FMT_D16          80u
+#define P_D3D8_FMT_VERTEXDATA   100u
+#define P_D3D8_FMT_INDEX16      101u
+#define P_D3D8_FMT_INDEX32      102u
+
+/* Portable DX8 usage, resource type, and device type constants. */
+#define P_D3D8_USAGE_RENDERTARGET 0x00000001u
+#define P_D3D8_USAGE_DEPTHSTENCIL 0x00000002u
+#define P_D3D8_USAGE_DYNAMIC      0x00000200u
+#define P_D3D8_RTYPE_SURFACE      1u
+#define P_D3D8_RTYPE_VOLUME       2u
+#define P_D3D8_RTYPE_TEXTURE      3u
+#define P_D3D8_RTYPE_VOLUMETEX    4u
+#define P_D3D8_RTYPE_CUBETEX      5u
+#define P_D3D8_RTYPE_VBUFFER      6u
+#define P_D3D8_RTYPE_IBUFFER      7u
+#define P_D3D8_DEVTYPE_HAL        1u
+#define P_D3D8_DEVTYPE_REF        2u
+#define P_D3D8_DEVTYPE_SW         3u
 
 /* Sub-op 1: synchronous bridge handshake & DX8.0/8.1 capability probe. */
 typedef struct p_d3d8_wire_ping_req {
