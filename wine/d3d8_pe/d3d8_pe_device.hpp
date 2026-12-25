@@ -54,8 +54,75 @@ public:
     HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS *out_status) override;
     void    STDMETHODCALLTYPE SetGammaRamp(DWORD flags, const D3DGAMMARAMP *ramp) override;
     void    STDMETHODCALLTYPE GetGammaRamp(D3DGAMMARAMP *out_ramp) override;
+    HRESULT STDMETHODCALLTYPE CreateTexture(UINT w, UINT h, UINT lvls, DWORD usage, D3DFORMAT fmt,
+                                            D3DPOOL pool, IDirect3DTexture8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT w, UINT h, UINT d, UINT lvls, DWORD usage,
+                                                  D3DFORMAT fmt, D3DPOOL pool,
+                                                  IDirect3DVolumeTexture8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT edge, UINT lvls, DWORD usage, D3DFORMAT fmt,
+                                                D3DPOOL pool,
+                                                IDirect3DCubeTexture8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT len, DWORD usage, DWORD fvf, D3DPOOL pool,
+                                                 IDirect3DVertexBuffer8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT len, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                                                IDirect3DIndexBuffer8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateRenderTarget(UINT w, UINT h, D3DFORMAT fmt,
+                                                 D3DMULTISAMPLE_TYPE ms, WINBOOL lockable,
+                                                 IDirect3DSurface8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateDepthStencilSurface(UINT w, UINT h, D3DFORMAT fmt,
+                                                        D3DMULTISAMPLE_TYPE ms,
+                                                        IDirect3DSurface8 **out) override;
+    HRESULT STDMETHODCALLTYPE CreateImageSurface(UINT w, UINT h, D3DFORMAT fmt,
+                                                 IDirect3DSurface8 **out) override;
+    HRESULT STDMETHODCALLTYPE CopyRects(IDirect3DSurface8 *src, const RECT *rects, UINT n,
+                                        IDirect3DSurface8 *dst, const POINT *pts) override;
+    HRESULT STDMETHODCALLTYPE UpdateTexture(IDirect3DBaseTexture8 *src,
+                                            IDirect3DBaseTexture8 *dst) override;
+    HRESULT STDMETHODCALLTYPE GetFrontBuffer(IDirect3DSurface8 *dst) override;
+    HRESULT STDMETHODCALLTYPE SetRenderTarget(IDirect3DSurface8 *rt,
+                                              IDirect3DSurface8 *ds) override;
     HRESULT STDMETHODCALLTYPE GetRenderTarget(IDirect3DSurface8 **out_rt) override;
     HRESULT STDMETHODCALLTYPE GetDepthStencilSurface(IDirect3DSurface8 **out_ds) override;
+    HRESULT STDMETHODCALLTYPE BeginScene() override;
+    HRESULT STDMETHODCALLTYPE EndScene() override;
+    HRESULT STDMETHODCALLTYPE Clear(DWORD n, const D3DRECT *rects, DWORD flags, D3DCOLOR color,
+                                    float z, DWORD stencil) override;
+    HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE st, const D3DMATRIX *m) override;
+    HRESULT STDMETHODCALLTYPE GetTransform(D3DTRANSFORMSTATETYPE st, D3DMATRIX *m) override;
+    HRESULT STDMETHODCALLTYPE MultiplyTransform(D3DTRANSFORMSTATETYPE st,
+                                                const D3DMATRIX *m) override;
+    HRESULT STDMETHODCALLTYPE SetViewport(const D3DVIEWPORT8 *vp) override;
+    HRESULT STDMETHODCALLTYPE GetViewport(D3DVIEWPORT8 *vp) override;
+    HRESULT STDMETHODCALLTYPE SetMaterial(const D3DMATERIAL8 *mat) override;
+    HRESULT STDMETHODCALLTYPE GetMaterial(D3DMATERIAL8 *mat) override;
+    HRESULT STDMETHODCALLTYPE SetLight(DWORD idx, const D3DLIGHT8 *light) override;
+    HRESULT STDMETHODCALLTYPE GetLight(DWORD idx, D3DLIGHT8 *light) override;
+    HRESULT STDMETHODCALLTYPE LightEnable(DWORD idx, WINBOOL enable) override;
+    HRESULT STDMETHODCALLTYPE GetLightEnable(DWORD idx, WINBOOL *enable) override;
+    HRESULT STDMETHODCALLTYPE SetClipPlane(DWORD idx, const float *plane) override;
+    HRESULT STDMETHODCALLTYPE GetClipPlane(DWORD idx, float *plane) override;
+    HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE st, DWORD val) override;
+    HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE st, DWORD *val) override;
+    HRESULT STDMETHODCALLTYPE BeginStateBlock() override;
+    HRESULT STDMETHODCALLTYPE EndStateBlock(DWORD *token) override;
+    HRESULT STDMETHODCALLTYPE ApplyStateBlock(DWORD token) override;
+    HRESULT STDMETHODCALLTYPE CaptureStateBlock(DWORD token) override;
+    HRESULT STDMETHODCALLTYPE DeleteStateBlock(DWORD token) override;
+    HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type, DWORD *token) override;
+    HRESULT STDMETHODCALLTYPE SetClipStatus(const D3DCLIPSTATUS8 *st) override;
+    HRESULT STDMETHODCALLTYPE GetClipStatus(D3DCLIPSTATUS8 *st) override;
+    HRESULT STDMETHODCALLTYPE GetTexture(DWORD stage, IDirect3DBaseTexture8 **out) override;
+    HRESULT STDMETHODCALLTYPE SetTexture(DWORD stage, IDirect3DBaseTexture8 *tex) override;
+    HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE t,
+                                                   DWORD *val) override;
+    HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE t,
+                                                   DWORD val) override;
+    HRESULT STDMETHODCALLTYPE ValidateDevice(DWORD *passes) override;
+    HRESULT STDMETHODCALLTYPE GetInfo(DWORD id, void *out, DWORD size) override;
+    HRESULT STDMETHODCALLTYPE SetPaletteEntries(UINT idx, const PALETTEENTRY *ent) override;
+    HRESULT STDMETHODCALLTYPE GetPaletteEntries(UINT idx, PALETTEENTRY *ent) override;
+    HRESULT STDMETHODCALLTYPE SetCurrentTexturePalette(UINT idx) override;
+    HRESULT STDMETHODCALLTYPE GetCurrentTexturePalette(UINT *idx) override;
 
 private:
     IDirect3D8           *d3d_;
