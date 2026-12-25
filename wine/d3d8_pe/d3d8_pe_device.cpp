@@ -16,7 +16,14 @@ DeviceObject::DeviceObject(const DeviceInit &init) noexcept
       behavior_flags_(init.behavior_flags), dev_h_(init.dev_h), sc_h_(init.sc_h),
       bb_h_(init.bb_h), ds_h_(init.ds_h), cur_rt_h_(0u), cur_rt_mip_(0u), cur_rt_slice_(0u),
       cur_ds_h_(0u), ds_overridden_(false), cur_rt_desc_{}, cur_ds_desc_{},
-      pp_(init.pp), cursor_visible_(FALSE), sh_head_(nullptr) {
+      pp_(init.pp), cursor_visible_(FALSE), sh_head_(nullptr),
+      bound_ib_(nullptr), bound_base_vtx_(0u), clip_status_{0u, 0xFFFFFFFFu},
+      recording_sb_(false) {
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        bound_tex_[i] = nullptr;
+        bound_vb_[i] = nullptr;
+        bound_vb_stride_[i] = 0u;
+    }
     if (d3d_) d3d_->AddRef();
     HWND wnd = pp_.hDeviceWindow ? pp_.hDeviceWindow : focus_wnd_;
     uint32_t no_vsync =
@@ -26,7 +33,27 @@ DeviceObject::DeviceObject(const DeviceInit &init) noexcept
     display_.attach(dd);
 }
 
+void DeviceObject::release_bound_refs() noexcept {
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        if (bound_tex_[i]) {
+            bound_tex_[i]->Release();
+            bound_tex_[i] = nullptr;
+        }
+        if (bound_vb_[i]) {
+            bound_vb_[i]->Release();
+            bound_vb_[i] = nullptr;
+        }
+        bound_vb_stride_[i] = 0u;
+    }
+    if (bound_ib_) {
+        bound_ib_->Release();
+        bound_ib_ = nullptr;
+    }
+    bound_base_vtx_ = 0u;
+}
+
 DeviceObject::~DeviceObject() noexcept {
+    release_bound_refs();
     free_shader_cache();
     display_.detach();
     if (dev_h_ != 0u) {
@@ -131,6 +158,8 @@ HRESULT STDMETHODCALLTYPE DeviceObject::Reset(D3DPRESENT_PARAMETERS *pp) {
     sc_h_ = rep.sc_h;
     bb_h_ = rep.bb_h;
     ds_h_ = rep.ds_h;
+    release_bound_refs();
+    recording_sb_ = false;
     cur_rt_h_ = 0u;
     cur_ds_h_ = 0u;
     ds_overridden_ = false;

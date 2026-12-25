@@ -167,25 +167,33 @@ public:
 private:
     struct ShaderNode;
     void free_shader_cache() noexcept;
+    void release_bound_refs() noexcept;
 
-    IDirect3D8           *d3d_;
-    uint32_t              sdk_version_;
-    uint32_t              adapter_;
-    D3DDEVTYPE            dev_type_;
-    HWND                  focus_wnd_;
-    DWORD                 behavior_flags_;
-    uint32_t              dev_h_;
-    uint32_t              sc_h_;
-    uint32_t              bb_h_;
-    uint32_t              ds_h_;
-    uint32_t              cur_rt_h_, cur_rt_mip_, cur_rt_slice_;
-    uint32_t              cur_ds_h_;
-    bool                  ds_overridden_;
-    D3DSURFACE_DESC       cur_rt_desc_, cur_ds_desc_;
-    D3DPRESENT_PARAMETERS pp_;
-    WINBOOL               cursor_visible_;
-    ShaderNode           *sh_head_;
-    DisplayHook           display_;
+    IDirect3D8             *d3d_;
+    uint32_t                sdk_version_;
+    uint32_t                adapter_;
+    D3DDEVTYPE              dev_type_;
+    HWND                    focus_wnd_;
+    DWORD                   behavior_flags_;
+    uint32_t                dev_h_;
+    uint32_t                sc_h_;
+    uint32_t                bb_h_;
+    uint32_t                ds_h_;
+    uint32_t                cur_rt_h_, cur_rt_mip_, cur_rt_slice_;
+    uint32_t                cur_ds_h_;
+    bool                    ds_overridden_;
+    D3DSURFACE_DESC         cur_rt_desc_, cur_ds_desc_;
+    D3DPRESENT_PARAMETERS   pp_;
+    WINBOOL                 cursor_visible_;
+    ShaderNode             *sh_head_;
+    IDirect3DBaseTexture8  *bound_tex_[8];
+    IDirect3DVertexBuffer8 *bound_vb_[8];
+    UINT                    bound_vb_stride_[8];
+    IDirect3DIndexBuffer8  *bound_ib_;
+    UINT                    bound_base_vtx_;
+    D3DCLIPSTATUS8          clip_status_;
+    bool                    recording_sb_;
+    DisplayHook             display_;
 };
 
 } // namespace d3d8::pe
