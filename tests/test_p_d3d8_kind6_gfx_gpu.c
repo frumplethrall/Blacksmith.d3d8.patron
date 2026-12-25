@@ -46,6 +46,27 @@ struct PsizeVtx {
     uint32_t col;
 };
 
+struct RhwUvVtx {
+    float x, y, z, rhw, u, v;
+};
+
+static int make_tex_2x2(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h, uint32_t fmt,
+                        const uint32_t px4[4], uint32_t *out_h) {
+    p_d3d8_wire_tex_create_req_t tq = {.dev_h = dev_h, .kind = P_D3D8_TEX_KIND_2D, .width = 2u,
+        .height = 2u, .depth = 1u, .levels = 1u, .format = fmt, .pool = P_D3D8_POOL_MANAGED};
+    p_d3d8_wire_res_rep_t tr;
+    p_d3d8_wire_status_rep_t st;
+    if (rpc_do(rpc, P_D3D8_OP_TEX_CREATE, &tq, sizeof(tq), &tr, sizeof(tr)) ||
+        tr.status != P_D3D8_OK) return -1;
+    p_d3d8_wire_tex_upload_req_t tu = {
+        (uint64_t)(uintptr_t)px4, dev_h, tr.handle, 0u, 0u, 0u, 0u, 2u, 2u, 8u, 16u, 0u, 0u,
+    };
+    if (rpc_do(rpc, P_D3D8_OP_TEX_UPLOAD, &tu, sizeof(tu), &st, sizeof(st)) ||
+        st.status != P_D3D8_OK) return -1;
+    *out_h = tr.handle;
+    return 0;
+}
+
 static int check_write_mask_and_psize(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
     p_d3d8_wire_handle_req_t dh = {dev_h, 0u}, vsb = {dev_h, 0x0064u};
     p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 3u, 0x80204060u, 1.0f, 0u};
@@ -73,6 +94,64 @@ static int check_write_mask_and_psize(const bs_guest_rpc_service_v1_t *rpc, uint
             set_rs(rpc, dev_h, 157u, 0u)) ? 12 : 0;
 }
 
+static int check_ffp_ps11_alpha_and_x8(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    static const uint32_t kPs[] = {
+        0xFFFF0101u, 0x00000042u, 0xB00F0000u, 0x00000001u, 0x800F0000u, 0xB0E40000u, 0x0000FFFFu,
+    };
+    uint32_t x8p[4] = {0x00108040u, 0x00108040u, 0x00108040u, 0x00108040u};
+    uint32_t a8p[4] = {0x20FF0000u, 0x20FF0000u, 0x20FF0000u, 0x20FF0000u};
+    uint32_t tx_x8 = 0u, tx_a8 = 0u;
+    p_d3d8_wire_res_rep_t psr;
+    p_d3d8_wire_ps_create_req_t pq = {(uint64_t)(uintptr_t)kPs, dev_h, 7u, 0u, 0u};
+    if (make_tex_2x2(rpc, dev_h, P_D3D8_FMT_X8R8G8B8, x8p, &tx_x8) ||
+        make_tex_2x2(rpc, dev_h, P_D3D8_FMT_A8R8G8B8, a8p, &tx_a8) ||
+        rpc_do(rpc, P_D3D8_OP_PS_CREATE, &pq, sizeof(pq), &psr, sizeof(psr)) ||
+        psr.status != P_D3D8_OK) return 20;
+    struct RhwUvVtx vtx[3] = {
+        {-10.0f, -10.0f, 0.5f, 1.0f, 0.5f, 0.5f}, {140.0f, -10.0f, 0.5f, 1.0f, 0.5f, 0.5f},
+        {-10.0f, 140.0f, 0.5f, 1.0f, 0.5f, 0.5f},
+    };
+    p_d3d8_wire_draw_up_req_t up = {
+        (uint64_t)(uintptr_t)vtx, 0ull, dev_h, 4u, 1u, 24u, 0u, 3u, 0u, 72u, 0u, 0u,
+    };
+    p_d3d8_wire_handle_req_t dh = {dev_h, 0u}, vsb = {dev_h, 0x0104u}, psb = {dev_h, psr.handle};
+    p_d3d8_wire_handle_req_t ps0 = {dev_h, 0u}, h_x8 = {dev_h, tx_x8}, h_a8 = {dev_h, tx_a8};
+    p_d3d8_wire_tss_req_t tb1 = {dev_h, 0u, 1u, tx_x8}, tb2 = {dev_h, 0u, 1u, tx_a8};
+    p_d3d8_wire_tss_req_t tb0 = {dev_h, 0u, 1u, 0u};
+    p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 1u, 0xFF0000FFu, 1.0f, 0u};
+    p_d3d8_wire_status_rep_t st;
+    uint8_t px[4] = {0u, 0u, 0u, 0u};
+    int rc = 0;
+    if (rpc_do(rpc, P_D3D8_OP_VS_BIND, &vsb, sizeof(vsb), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_PS_BIND, &psb, sizeof(psb), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb1, sizeof(tb1), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up, sizeof(up), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 0x40, 2) || !near_u8(px[1], 0x80, 2) ||
+        !near_u8(px[2], 0x10, 2) || !near_u8(px[3], 0xFF, 2)) rc = 21;
+    if (!rc && (rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb2, sizeof(tb2), &st, sizeof(st)) ||
+        set_rs(rpc, dev_h, 15u, 1u) || set_rs(rpc, dev_h, 24u, 128u) || set_rs(rpc, dev_h, 25u, 5u) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up, sizeof(up), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 0xFF, 2) || !near_u8(px[2], 0x00, 2))) rc = 22;
+    if (!rc && (set_rs(rpc, dev_h, 24u, 16u) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up, sizeof(up), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) ||
+        readback_center(rpc, dev_h, px) || !near_u8(px[0], 0x00, 2) || !near_u8(px[2], 0xFF, 2))) rc = 23;
+    (void)set_rs(rpc, dev_h, 15u, 0u);
+    (void)rpc_do(rpc, P_D3D8_OP_PS_BIND, &ps0, sizeof(ps0), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_BIND, &tb0, sizeof(tb0), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_PS_DESTROY, &psb, sizeof(psb), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_DESTROY, &h_x8, sizeof(h_x8), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_TEX_DESTROY, &h_a8, sizeof(h_a8), &st, sizeof(st));
+    return rc;
+}
+
 int main(int argc, char **argv) {
     const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
     bs_host_create_info_t info = {.size = (uint32_t)sizeof(info),
@@ -94,11 +173,12 @@ int main(int argc, char **argv) {
     int rc = (rpc_do(rpc, P_D3D8_OP_DEV_CREATE, &cr, sizeof(cr), &dev, sizeof(dev)) == 0 &&
               dev.status == P_D3D8_OK) ? 0 : 2;
     if (rc == 0) rc = check_write_mask_and_psize(rpc, dev.dev_h);
+    if (rc == 0) rc = check_ffp_ps11_alpha_and_x8(rpc, dev.dev_h);
     p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
     p_d3d8_wire_status_rep_t st;
     if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
     bs_host_destroy(host);
     if (rc != 0) fprintf(stderr, "[FAIL] test_p_d3d8_kind6_gfx_gpu rc=%d\n", rc);
-    else printf("[PASS] test_p_d3d8_kind6_gfx_gpu (write_mask, psize_tri)\n");
+    else printf("[PASS] test_p_d3d8_kind6_gfx_gpu (write_mask, psize_tri, ps11_alpha, x8_alpha)\n");
     return rc;
 }
