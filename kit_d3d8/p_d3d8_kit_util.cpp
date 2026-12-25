@@ -89,9 +89,75 @@ void build_blit(Module &vs, Module &fs) noexcept {
     emit_sample_fs(fs, "d3d8_blit_fs", false);
 }
 
+void emit_cursor_vs(Module &m) noexcept {
+    TypeId i8p = m.ty_ptr(m.ty_i8(), 2u);
+    TypeId rt = m.ty_struct({m.ty_f4(), m.ty_f2()}, false);
+    FuncId fn = m.add_entry(
+        "d3d8_cursor_vs", Stage::Vertex, rt, {m.ty_i32(), i8p},
+        {pm_vid(), pm_buf(28u, 2u, 16u, "float4", "cursor_rect")},
+        {om_pos(), om_vout("user(locn0)", "float2", "uv")});
+    Builder b(m, fn);
+    ValueId vid = b.param(0u);
+    ValueId r = emit_buf_load(m, b, b.param(1u), 2u, m.c_i32(0), m.ty_f4(), 16u);
+    ValueId u = b.cast(Op::UIToFP, b.binop(Op::And, vid, m.c_i32(1)), m.ty_float());
+    ValueId v = b.cast(Op::UIToFP, b.binop(Op::And, b.binop(Op::LShr, vid, m.c_i32(1)), m.c_i32(1)), m.ty_float());
+    ValueId px = b.binop(Op::FAdd, b.extract_elt(r, 0u), b.binop(Op::FMul, u, b.extract_elt(r, 2u)));
+    ValueId py = b.binop(Op::FSub, b.extract_elt(r, 1u), b.binop(Op::FMul, v, b.extract_elt(r, 3u)));
+    ValueId pos = b.make_f4(px, py, m.c_float(0.0f), m.c_float(1.0f));
+    b.ret(b.insert_val(b.insert_val(m.c_undef(rt), pos, 0u), b.make_f2(u, v), 1u));
+}
+
+void emit_cursor_fs(Module &m) noexcept {
+    FuncId fn = m.add_entry(
+        "d3d8_cursor_fs", Stage::Fragment, m.ty_f4(),
+        {m.ty_f2(), m.ty_tex2d_ptr(), m.ty_sampler_ptr()},
+        {pm_frag_in("user(locn0)", "float2", "uv"),
+         pm_tex2d(0u, 0u, "texture2d<float, access::sample>", "tex"), pm_smp(0u, "smp")},
+        {om_rt(0u)});
+    Builder b(m, fn);
+    ValueId col = b.sample_2d_lod(b.param(1u), b.param(2u), b.param(0u), m.c_float(0.0f));
+    ValueId keep = b.fcmp(FCmpPred::OGe, b.extract_elt(col, 3u), m.c_float(0.5f));
+    BlockId disc = b.new_block(), cont = b.new_block();
+    b.cond_br(keep, cont, disc);
+    b.set_block(disc);
+    b.discard_fragment();
+    b.br(cont);
+    b.set_block(cont);
+    b.ret(col);
+}
+
+void emit_palette_fs(Module &m) noexcept {
+    TypeId i8p = m.ty_ptr(m.ty_i8(), 2u);
+    FuncId fn = m.add_entry(
+        "d3d8_palette_fs", Stage::Fragment, m.ty_f4(),
+        {m.ty_f4(), m.ty_tex2d_ptr(), i8p},
+        {pm_frag_pos(), pm_tex2d(0u, 0u, "texture2d<uint, access::read>", "idx_tex"),
+         pm_buf(28u, 2u, 4u, "uint", "pal_buf")},
+        {om_rt(0u)});
+    Builder b(m, fn);
+    ValueId pos = b.param(0u);
+    ValueId xy = make_i2(m, b, b.cast(Op::FPToUI, b.extract_elt(pos, 0u), m.ty_i32()),
+                         b.cast(Op::FPToUI, b.extract_elt(pos, 1u), m.ty_i32()));
+    ValueId texel = b.read_2d_int(b.param(1u), xy, m.c_i32(0), false, 0u);
+    ValueId idx = b.binop(Op::And, b.extract_elt(texel, 0u), m.c_i32(0xFF));
+    ValueId entry = emit_buf_load(m, b, b.param(2u), 2u, b.binop(Op::Shl, idx, m.c_i32(2)),
+                                  m.ty_i32(), 4u);
+    b.ret(unpack_bgra8(m, b, entry));
+}
+
+void build_cursor(Module &vs, Module &fs) noexcept {
+    emit_cursor_vs(vs);
+    emit_cursor_fs(fs);
+}
+
+void build_palette(Module &vs, Module &fs) noexcept {
+    emit_tri_vs(vs, "d3d8_palette_vs", false);
+    emit_palette_fs(fs);
+}
+
 using UtilBuildFn = void (*)(Module &, Module &) noexcept;
 constexpr std::array<UtilBuildFn, kUtilCount> kUtilTable = {
-    &build_present, &build_gamma, nullptr, nullptr, &build_blit,
+    &build_present, &build_gamma, &build_cursor, &build_palette, &build_blit,
 };
 
 } // namespace
