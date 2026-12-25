@@ -250,4 +250,93 @@ int StateMgr::get_viewport(uint32_t dev_h, p_d3d8_wire_viewport_t &out) noexcept
     return P_D3D8_OK;
 }
 
+namespace {
+
+LightSlot *find_light(bs_mem::Vec<bs_mem::Unique<LightSlot>> &vec, uint32_t idx, bool create) noexcept {
+    for (size_t i = 0u; i < vec.size(); ++i) {
+        if (vec[i] && vec[i]->index == idx) return vec[i].get();
+    }
+    if (!create) return nullptr;
+    auto slot = bs_mem::make_unique<LightSlot>();
+    if (!slot) return nullptr;
+    slot->index = idx;
+    LightSlot *ptr = slot.get();
+    vec.push_back(std::move(slot));
+    return ptr;
+}
+
+} // namespace
+
+int StateMgr::set_material(const p_d3d8_wire_material_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (st->recording_sb != 0u) {
+        if (StateBlock *sb = impl_->find_sb(req.dev_h, st->recording_sb)) {
+            sb->has_mat = 1u;
+            bs_mem::copy_obj(sb->mat, req);
+        }
+        return P_D3D8_OK;
+    }
+    bs_mem::copy_obj(st->mat, req);
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_material(uint32_t dev_h, p_d3d8_wire_material_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    bs_mem::copy_obj(out, st->mat);
+    out.dev_h = dev_h;
+    return P_D3D8_OK;
+}
+
+int StateMgr::set_light(const p_d3d8_wire_light_t &req) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    auto &vec = (st->recording_sb != 0u && impl_->find_sb(req.dev_h, st->recording_sb))
+                    ? impl_->find_sb(req.dev_h, st->recording_sb)->lights
+                    : st->lights;
+    LightSlot *ls = find_light(vec, req.index, true);
+    if (!ls) return P_D3D8_ERR_NOMEM;
+    bs_mem::copy_obj(ls->desc, req);
+    ls->defined = 1u;
+    return P_D3D8_OK;
+}
+
+int StateMgr::get_light(uint32_t dev_h, uint32_t index, p_d3d8_wire_light_t &out) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    const LightSlot *ls = find_light(st->lights, index, false);
+    if (!ls || !ls->defined) return P_D3D8_ERR_INVALID;
+    bs_mem::copy_obj(out, ls->desc);
+    return P_D3D8_OK;
+}
+
+int StateMgr::light_enable(const p_d3d8_wire_rs_req_t &req, uint32_t &out_val) noexcept {
+    LockGuard g(&lock_);
+    if (!devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    DeviceState *st = impl_->find_or_create(req.dev_h);
+    if (!st) return P_D3D8_ERR_NOMEM;
+    if (req.flags != 0u) {
+        const LightSlot *ls = find_light(st->lights, req.state, false);
+        if (!ls) return P_D3D8_ERR_INVALID;
+        out_val = ls->enabled ? 1u : 0u;
+        return P_D3D8_OK;
+    }
+    auto &vec = (st->recording_sb != 0u && impl_->find_sb(req.dev_h, st->recording_sb))
+                    ? impl_->find_sb(req.dev_h, st->recording_sb)->lights
+                    : st->lights;
+    LightSlot *ls = find_light(vec, req.state, true);
+    if (!ls) return P_D3D8_ERR_NOMEM;
+    ls->enabled = req.value != 0u ? 1u : 0u;
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
