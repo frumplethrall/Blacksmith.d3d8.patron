@@ -1,7 +1,7 @@
 /*
  * d3d8.patron/src/p_d3d8_draw.cpp
  * Metal 4 Anvil render pass manager, deferred clear, 45-slot Tongs Tier-2
- * ArgBuf draw binder, triangle-fan lowering, DrawPrimitive*/UP, and readback.
+ * ArgBuf draw binder, triangle-fan lowering, DrawPrimitive/UP, and readback.
  */
 #include "p_d3d8_draw_priv.hpp"
 
@@ -23,7 +23,7 @@ constexpr PrimInfo kPrimTbl[7] = {
     {BS_CORE_PRIM_TRIANGLE, 1u, 2u, 1u, BS_CORE_PSO_FLAG_TOPO_TRIANGLE},
 };
 
-bool ensure_enc_open(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx) noexcept {
+bool ensure_enc_open(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx) noexcept {
     if (!im.ensure_gpu_init(d) || !d.frame_svc || !d.frame_svc->vt) return false;
     if (!ctx.enc) ctx.enc = d.frame_svc->vt->enc_create(d.frame_svc->cmd, 0u);
     if (!ctx.enc) return false;
@@ -34,7 +34,7 @@ bool ensure_enc_open(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx) n
     return true;
 }
 
-bool ensure_pass_open(const DrawDeps &d, DrawEngine::Impl &im,
+bool ensure_pass_open(const DrawDeps &d, DrawImpl &im,
                       DevDrawCtx &ctx, const PassTargets &t) noexcept {
     if (ctx.pass_open) {
         if (ctx.pass.color_tex.raw == t.color_tex.raw &&
@@ -80,7 +80,7 @@ struct ArgBindIn {
     const DrawOverride      &ov;
 };
 
-bool bind_argbuf_45(const DrawDeps &d, DrawEngine::Impl &im,
+bool bind_argbuf_45(const DrawDeps &d, DrawImpl &im,
                     DevDrawCtx &ctx, const ArgBindIn &in) noexcept {
     bs_buf_id vsu_b{}, vsc_b{}, fsu_b{}, fsc_b{}, pal_b{};
     uint32_t vsu_o = 0u, vsc_o = 0u, fsu_o = 0u, fsc_o = 0u, pal_o = 0u;
@@ -141,7 +141,7 @@ bool bind_argbuf_45(const DrawDeps &d, DrawEngine::Impl &im,
     return im.bind_vt.table_bind(im.tongs, ctx.enc, kDrawArgBufSlot, hb, arg_off) == 0;
 }
 
-bool prepare_draw(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx,
+bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
                   uint32_t prim_type, const DrawOverride &ov, ResolvedDrawState &ds) noexcept {
     if (prim_type < 1u || prim_type > 6u || !d.state || !d.shaders) return false;
     PassTargets t{};
@@ -228,7 +228,7 @@ int DrawEngine::clear(const p_d3d8_wire_clear_req_t &req) noexcept {
 
 namespace {
 
-bool emit_draw_nonidx(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx,
+bool emit_draw_nonidx(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
                       uint32_t prim_type, uint32_t start_v, uint32_t prim_cnt) noexcept {
     const PrimInfo &pi = kPrimTbl[prim_type];
     if (pi.is_fan) {
@@ -269,7 +269,7 @@ struct FanIdxIn {
     uint32_t    prim_cnt;
 };
 
-bool expand_fan_idx(const DrawDeps &d, DrawEngine::Impl &im, const FanIdxIn &in,
+bool expand_fan_idx(const DrawDeps &d, DrawImpl &im, const FanIdxIn &in,
                     bs_buf_id &out_ib, uint32_t &out_off) noexcept {
     bs_mem::Vec<uint32_t> tri;
     tri.resize(static_cast<size_t>(in.prim_cnt) * 3u);
@@ -299,7 +299,100 @@ int DrawEngine::draw_prim(const p_d3d8_wire_draw_req_t &req) noexcept {
         ? P_D3D8_OK : P_D3D8_ERR_NOMEM;
 }
 
-void DrawEngine::Impl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
+int DrawEngine::draw_indexed(const p_d3d8_wire_draw_req_t &req) noexcept {
+    if (req.prim_count == 0u || req.prim_type < 1u || req.prim_type > 6u) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx || !deps_.res) return P_D3D8_ERR_INVALID;
+    ResolvedDrawState ds{};
+    DrawOverride ov{};
+    if (!prepare_draw(deps_, *impl_, *ctx, req.prim_type, ov, ds)) return P_D3D8_ERR_INVALID;
+    BufInfo bi{};
+    if (!deps_.res->get_buf_info(req.dev_h, ds.ib_h, bi) || !BS_BUF_ID_IS_VALID(bi.id))
+        return P_D3D8_ERR_INVALID;
+    bool is_u32 = (bi.format == 102u);
+    uint32_t esz = is_u32 ? 4u : 2u;
+    const PrimInfo &pi = kPrimTbl[req.prim_type];
+    uint32_t icnt = req.prim_count * pi.mul + pi.add;
+    bs_buf_id ib = bi.id;
+    uint32_t ib_off = req.start_index * esz;
+    uint32_t itype = is_u32 ? BS_CORE_INDEX_U32 : BS_CORE_INDEX_U16;
+    if (pi.is_fan) {
+        bs_mem::Vec<uint8_t> raw;
+        raw.resize(static_cast<size_t>(icnt) * esz);
+        if (deps_.res->read_buf_cpu(req.dev_h, ds.ib_h, ib_off, raw.data(), icnt * esz) != P_D3D8_OK)
+            return P_D3D8_ERR_INVALID;
+        FanIdxIn fin{raw.data(), is_u32, req.prim_count};
+        if (!expand_fan_idx(deps_, *impl_, fin, ib, ib_off)) return P_D3D8_ERR_NOMEM;
+        icnt = req.prim_count * 3u;
+        itype = BS_CORE_INDEX_U32;
+    }
+    bs_core_draw_indexed_t di{};
+    di.prim_type = pi.core_prim;
+    di.index_count = icnt;
+    di.index_type = itype;
+    di.ib_byte_offset = ib_off;
+    di.instance_count = 1u;
+    di.base_vertex = static_cast<int32_t>(ds.base_vtx);
+    deps_.frame_svc->vt->enc_draw_indexed(ctx->enc, ib, &di);
+    ctx->has_work = true;
+    return P_D3D8_OK;
+}
+
+int DrawEngine::draw_prim_up(const p_d3d8_wire_draw_up_req_t &req) noexcept {
+    if (req.prim_count == 0u || req.prim_type < 1u || req.prim_type > 6u ||
+        req.vtx_ptr == 0ull || req.vtx_stride == 0u || req.vtx_bytes == 0u)
+        return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    DrawOverride ov{};
+    ov.vtx0_stride = req.vtx_stride;
+    const void *vp = reinterpret_cast<const void *>(static_cast<uintptr_t>(req.vtx_ptr));
+    if (!impl_->tongs_upload(deps_, vp, req.vtx_bytes, ov.vtx0_buf, ov.vtx0_off))
+        return P_D3D8_ERR_NOMEM;
+    ResolvedDrawState ds{};
+    if (!prepare_draw(deps_, *impl_, *ctx, req.prim_type, ov, ds)) return P_D3D8_ERR_INVALID;
+    return emit_draw_nonidx(deps_, *impl_, *ctx, req.prim_type, 0u, req.prim_count)
+        ? P_D3D8_OK : P_D3D8_ERR_NOMEM;
+}
+
+int DrawEngine::draw_indexed_up(const p_d3d8_wire_draw_up_req_t &req) noexcept {
+    if (req.prim_count == 0u || req.prim_type < 1u || req.prim_type > 6u ||
+        req.vtx_ptr == 0ull || req.idx_ptr == 0ull || req.vtx_stride == 0u || req.vtx_bytes == 0u)
+        return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    DrawOverride ov{};
+    ov.vtx0_stride = req.vtx_stride;
+    const void *vp = reinterpret_cast<const void *>(static_cast<uintptr_t>(req.vtx_ptr));
+    const void *ip = reinterpret_cast<const void *>(static_cast<uintptr_t>(req.idx_ptr));
+    if (!impl_->tongs_upload(deps_, vp, req.vtx_bytes, ov.vtx0_buf, ov.vtx0_off))
+        return P_D3D8_ERR_NOMEM;
+    ResolvedDrawState ds{};
+    if (!prepare_draw(deps_, *impl_, *ctx, req.prim_type, ov, ds)) return P_D3D8_ERR_INVALID;
+    const PrimInfo &pi = kPrimTbl[req.prim_type];
+    bool is_u32 = (req.idx_fmt == 102u);
+    uint32_t icnt = req.prim_count * pi.mul + pi.add;
+    bs_buf_id ib{};
+    uint32_t ib_off = 0u;
+    uint32_t itype = is_u32 ? BS_CORE_INDEX_U32 : BS_CORE_INDEX_U16;
+    if (pi.is_fan) {
+        FanIdxIn fin{ip, is_u32, req.prim_count};
+        if (!expand_fan_idx(deps_, *impl_, fin, ib, ib_off)) return P_D3D8_ERR_NOMEM;
+        icnt = req.prim_count * 3u;
+        itype = BS_CORE_INDEX_U32;
+    } else if (!impl_->tongs_upload(deps_, ip, icnt * (is_u32 ? 4u : 2u), ib, ib_off)) {
+        return P_D3D8_ERR_NOMEM;
+    }
+    bs_core_draw_indexed_t di{pi.core_prim, icnt, itype, 0u, 0u, ib_off, 1u, 0, 0u, 0u};
+    deps_.frame_svc->vt->enc_draw_indexed(ctx->enc, ib, &di);
+    ctx->has_work = true;
+    return P_D3D8_OK;
+}
+
+void DrawImpl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
     if (!ctx.pass_open && (ctx.pend_clr_c || ctx.pend_clr_d || ctx.pend_clr_s)) {
         PassTargets t{};
         if (resolve_targets(d, ctx.dev_h, t)) ensure_pass_open(d, *this, ctx, t);
