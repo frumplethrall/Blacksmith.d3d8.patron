@@ -7,6 +7,7 @@
 #include "p_d3d8_device.hpp"
 #include "p_d3d8_resources.hpp"
 #include "p_d3d8_shaders.hpp"
+#include "p_d3d8_rpc_draw.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
 #include "bs_forge_services_contract.h"
@@ -335,6 +336,7 @@ constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
     tbl[P_D3D8_OP_RT_SET] = make_slot<p_d3d8_wire_rt_set_req_t, p_d3d8_wire_status_rep_t>(
         &op_res_st<p_d3d8_wire_rt_set_req_t, &ResourceMgr::set_rt>);
     fill_shader_ops(tbl);
+    rpc_draw::fill_draw_ops(tbl);
     return tbl;
 }
 
@@ -343,10 +345,8 @@ constexpr auto kRpcTable = make_rpc_table();
 } // namespace
 
 RpcRouter::RpcRouter(const RpcDeps &deps) noexcept
-    : lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes),
-      caps_(deps.caps), devs_(deps.devs), res_(deps.res), shaders_(deps.shaders) {
+    : lock_(BS_LOCK_INIT), deps_(deps), batch_noops_(0u) {
     bs_mem::zero_obj(svc_);
-    batch_noops_ = 0u;
     svc_.size = static_cast<uint32_t>(sizeof(svc_));
     svc_.abi_version = BS_GUEST_RPC_ABI_V1;
     svc_.ctx = this;
@@ -373,7 +373,7 @@ int RpcRouter::handle_ping(const p_d3d8_wire_ping_req_t *req,
     out->max_vs_token = P_D3D8_VS_1_1_TOKEN;
     out->max_ps_token = is_dx81 ? P_D3D8_PS_1_4_TOKEN : P_D3D8_PS_1_3_TOKEN;
     out->batch_noop_count = batch_noops_;
-    out->temper_gpu_bytes = temper_gpu_bytes_;
+    out->temper_gpu_bytes = deps_.temper_gpu_bytes;
     return BS_FORGE_OK;
 }
 

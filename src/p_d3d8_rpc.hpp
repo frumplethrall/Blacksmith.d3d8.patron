@@ -17,6 +17,8 @@ class CapsOracle;
 class DeviceMgr;
 class ResourceMgr;
 class ShaderMgr;
+class StateMgr;
+class DrawEngine;
 
 struct RpcDeps {
     uint64_t          temper_gpu_bytes;
@@ -24,6 +26,8 @@ struct RpcDeps {
     DeviceMgr        *devs;
     ResourceMgr      *res;
     ShaderMgr        *shaders;
+    StateMgr         *state;
+    DrawEngine       *draw;
 };
 
 struct RpcCall {
@@ -40,10 +44,12 @@ public:
     explicit RpcRouter(const RpcDeps &deps) noexcept;
 
     const bs_guest_rpc_service_v1_t *service() const noexcept;
-    const CapsOracle *caps() const noexcept { return caps_; }
-    DeviceMgr *devs() const noexcept { return devs_; }
-    ResourceMgr *res() const noexcept { return res_; }
-    ShaderMgr *shaders() const noexcept { return shaders_; }
+    const CapsOracle *caps() const noexcept { return deps_.caps; }
+    DeviceMgr *devs() const noexcept { return deps_.devs; }
+    ResourceMgr *res() const noexcept { return deps_.res; }
+    ShaderMgr *shaders() const noexcept { return deps_.shaders; }
+    StateMgr *state() const noexcept { return deps_.state; }
+    DrawEngine *draw() const noexcept { return deps_.draw; }
     int handle_ping(const p_d3d8_wire_ping_req_t *req,
                     p_d3d8_wire_ping_rep_t *out) const noexcept;
     int handle_batch_noop(const p_d3d8_wire_noop_req_t *req) noexcept;
@@ -59,11 +65,7 @@ private:
 
     bs_guest_rpc_service_v1_t svc_;
     mutable bs_lock_t         lock_;
-    uint64_t                  temper_gpu_bytes_;
-    const CapsOracle         *caps_;
-    DeviceMgr                *devs_;
-    ResourceMgr              *res_;
-    ShaderMgr                *shaders_;
+    RpcDeps                   deps_;
     uint32_t                  batch_noops_;
 };
 
