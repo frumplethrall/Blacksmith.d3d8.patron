@@ -180,6 +180,23 @@ inline ValueId ab_load_smp(Module &m, Builder &b, ValueId ab, uint32_t id) noexc
                          m.ty_sampler_ptr(), 8u);
 }
 
+inline ValueId sample_stage_tex(Module &m, Builder &b, ValueId ab, uint32_t stage,
+                                ValueId coord, uint32_t tex_kind) noexcept {
+    if (stage >= kMaxStages) return m.c_f4(0.0f, 0.0f, 0.0f, 1.0f);
+    ValueId smp = ab_load_smp(m, b, ab, kAbSamplerBase + stage);
+    ValueId z = m.c_float(0.0f);
+    if (tex_kind == P_D3D8_TEX_KIND_CUBE) {
+        return b.sample_cube(ab_load_texcube(m, b, ab, kAbTexCubeBase + stage), smp,
+                             b.shuffle(coord, coord, {0u, 1u, 2u}), z, z);
+    }
+    if (tex_kind == P_D3D8_TEX_KIND_VOLUME) {
+        return b.sample_3d(ab_load_tex3d(m, b, ab, kAbTex3dBase + stage), smp,
+                           b.shuffle(coord, coord, {0u, 1u, 2u}), z, z);
+    }
+    return b.sample_2d_ext(ab_load_tex2d(m, b, ab, kAbTex2dBase + stage), smp,
+                           b.shuffle(coord, coord, {0u, 1u}), m.c_zero(m.ty_i2()), false, z, z);
+}
+
 inline ValueId fmin_s(Builder &b, ValueId a, ValueId c) noexcept {
     return b.air_binary("air.fmin.f32", a, c, true);
 }
