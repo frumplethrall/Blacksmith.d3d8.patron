@@ -66,6 +66,17 @@ enum p_d3d8_wire_op {
     P_D3D8_OP_SWAPCHAIN_CREATE  = 26u,
     P_D3D8_OP_SWAPCHAIN_DESTROY = 27u,
     P_D3D8_OP_SWAPCHAIN_PRESENT = 28u,
+    P_D3D8_OP_BUF_CREATE        = 30u,
+    P_D3D8_OP_BUF_DESTROY       = 31u,
+    P_D3D8_OP_BUF_UPLOAD        = 32u,
+    P_D3D8_OP_TEX_CREATE        = 33u,
+    P_D3D8_OP_TEX_DESTROY       = 34u,
+    P_D3D8_OP_TEX_UPLOAD        = 35u,
+    P_D3D8_OP_TEX_COPY_RECTS    = 36u,
+    P_D3D8_OP_PALETTE_SET       = 37u,
+    P_D3D8_OP_PALETTE_GET       = 38u,
+    P_D3D8_OP_PALETTE_BIND      = 39u,
+    P_D3D8_OP_RT_SET            = 40u,
     P_D3D8_OP_MAX               = 100u
 };
 
@@ -128,6 +139,18 @@ enum p_d3d8_wire_op {
 #define P_D3D8_DEVTYPE_HAL        1u
 #define P_D3D8_DEVTYPE_REF        2u
 #define P_D3D8_DEVTYPE_SW         3u
+
+/* Portable DX8 memory pool, lock flag, and texture kind constants. */
+#define P_D3D8_POOL_DEFAULT       0u
+#define P_D3D8_POOL_MANAGED       1u
+#define P_D3D8_POOL_SYSTEMMEM     2u
+#define P_D3D8_LOCK_READONLY      0x00000010u
+#define P_D3D8_LOCK_NOOVERWRITE   0x00001000u
+#define P_D3D8_LOCK_DISCARD       0x00002000u
+#define P_D3D8_TEX_KIND_2D        0u
+#define P_D3D8_TEX_KIND_CUBE      1u
+#define P_D3D8_TEX_KIND_VOLUME    2u
+#define P_D3D8_TEX_KIND_SURFACE   3u
 
 /* Sub-op 1: synchronous bridge handshake & DX8.0/8.1 capability probe. */
 typedef struct p_d3d8_wire_ping_req {
