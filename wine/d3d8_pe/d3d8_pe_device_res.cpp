@@ -268,4 +268,58 @@ HRESULT STDMETHODCALLTYPE DeviceObject::SetRenderTarget(IDirect3DSurface8 *rt,
     return D3D_OK;
 }
 
+HRESULT STDMETHODCALLTYPE DeviceObject::SetPaletteEntries(UINT idx, const PALETTEENTRY *ent) {
+    if (!ent || idx >= 256u) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_palette_t req;
+    req.dev_h = dev_h_;
+    req.palette_idx = idx;
+    req.flags = 0u;
+    req.reserved = 0u;
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        req.entries[i] = static_cast<uint32_t>(ent[i].peRed) |
+                         (static_cast<uint32_t>(ent[i].peGreen) << 8) |
+                         (static_cast<uint32_t>(ent[i].peBlue) << 16) |
+                         (static_cast<uint32_t>(ent[i].peFlags) << 24);
+    }
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_PALETTE_SET, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetPaletteEntries(UINT idx, PALETTEENTRY *ent) {
+    if (!ent || idx >= 256u) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, idx};
+    p_d3d8_wire_palette_t rep;
+    if (!rpc_call(P_D3D8_OP_PALETTE_GET, req, rep)) return D3DERR_INVALIDCALL;
+    if (static_cast<int32_t>(rep.reserved) != P_D3D8_OK) {
+        return to_hresult(static_cast<int32_t>(rep.reserved));
+    }
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        uint32_t v = rep.entries[i];
+        ent[i].peRed = static_cast<BYTE>(v & 0xFFu);
+        ent[i].peGreen = static_cast<BYTE>((v >> 8) & 0xFFu);
+        ent[i].peBlue = static_cast<BYTE>((v >> 16) & 0xFFu);
+        ent[i].peFlags = static_cast<BYTE>((v >> 24) & 0xFFu);
+    }
+    return D3D_OK;
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::SetCurrentTexturePalette(UINT idx) {
+    if (idx >= 256u) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, idx};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_PALETTE_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    return to_hresult(rep.status);
+}
+
+HRESULT STDMETHODCALLTYPE DeviceObject::GetCurrentTexturePalette(UINT *idx) {
+    if (!idx) return D3DERR_INVALIDCALL;
+    p_d3d8_wire_handle_req_t req{dev_h_, 0xFFFFFFFFu};
+    p_d3d8_wire_status_rep_t rep{0, 0u};
+    if (!rpc_call(P_D3D8_OP_PALETTE_BIND, req, rep)) return D3DERR_INVALIDCALL;
+    if (rep.status != P_D3D8_OK) return to_hresult(rep.status);
+    *idx = rep.value;
+    return D3D_OK;
+}
+
 } // namespace d3d8::pe
