@@ -25,9 +25,12 @@ HOST_CXXFLAGS := $(BS_PATRON_CXXFLAGS) -fno-exceptions -fno-rtti -fno-threadsafe
 
 PE_DIR        := wine/d3d8_pe
 PE_CXX_SRCS   := $(PE_DIR)/d3d8_pe_bridge.cpp $(PE_DIR)/d3d8_pe_conv.cpp \
-                 $(PE_DIR)/d3d8_pe_surface.cpp $(PE_DIR)/d3d8_pe_swapchain.cpp \
-                 $(PE_DIR)/d3d8_pe_device.cpp $(PE_DIR)/d3d8_pe_device_stubs.cpp \
-                 $(PE_DIR)/d3d8_pe_d3d.cpp $(PE_DIR)/d3d8_pe_exports.cpp
+                 $(PE_DIR)/d3d8_pe_resource_base.cpp $(PE_DIR)/d3d8_pe_buffers.cpp \
+                 $(PE_DIR)/d3d8_pe_surface.cpp $(PE_DIR)/d3d8_pe_textures.cpp \
+                 $(PE_DIR)/d3d8_pe_volume.cpp $(PE_DIR)/d3d8_pe_swapchain.cpp \
+                 $(PE_DIR)/d3d8_pe_device.cpp $(PE_DIR)/d3d8_pe_device_res.cpp \
+                 $(PE_DIR)/d3d8_pe_device_stubs.cpp $(PE_DIR)/d3d8_pe_d3d.cpp \
+                 $(PE_DIR)/d3d8_pe_exports.cpp
 PE_I386_CXX   := $(subst i686-w64-mingw32-gcc,i686-w64-mingw32-g++,$(BS_PE_I386_CC))
 PE_CXXFLAGS   := -O2 -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-builtin \
                  -Wall -Wextra -Werror -I"$(BS_SDK_WINE_INCDIR)" -I"$(BS_SDK_INCDIR)" -Iinclude -I$(PE_DIR)

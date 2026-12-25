@@ -1,62 +1,12 @@
 /*
  * d3d8.patron/wine/d3d8_pe/d3d8_pe_device_stubs.cpp
- * Fail-closed stubs for Kind 4 (resources), Kind 5 (shaders), and Kind 6
- * (states, draws & patches) IDirect3DDevice8 COM slots.
+ * Fail-closed stubs for Kind 5 (shaders) and Kind 6 (states, draws & patches)
+ * IDirect3DDevice8 COM slots.
  */
 #include "d3d8_pe_device.hpp"
 
 namespace d3d8::pe {
 
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateTexture(UINT, UINT, UINT, DWORD, D3DFORMAT,
-                                                      D3DPOOL, IDirect3DTexture8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateVolumeTexture(UINT, UINT, UINT, UINT, DWORD,
-                                                            D3DFORMAT, D3DPOOL,
-                                                            IDirect3DVolumeTexture8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateCubeTexture(UINT, UINT, DWORD, D3DFORMAT,
-                                                          D3DPOOL, IDirect3DCubeTexture8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateVertexBuffer(UINT, DWORD, DWORD, D3DPOOL,
-                                                           IDirect3DVertexBuffer8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateIndexBuffer(UINT, DWORD, D3DFORMAT, D3DPOOL,
-                                                          IDirect3DIndexBuffer8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateRenderTarget(UINT, UINT, D3DFORMAT,
-                                                           D3DMULTISAMPLE_TYPE, WINBOOL,
-                                                           IDirect3DSurface8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateDepthStencilSurface(UINT, UINT, D3DFORMAT,
-                                                                  D3DMULTISAMPLE_TYPE,
-                                                                  IDirect3DSurface8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CreateImageSurface(UINT, UINT, D3DFORMAT,
-                                                           IDirect3DSurface8 **) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::CopyRects(IDirect3DSurface8 *, const RECT *, UINT,
-                                                  IDirect3DSurface8 *, const POINT *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::UpdateTexture(IDirect3DBaseTexture8 *,
-                                                      IDirect3DBaseTexture8 *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetFrontBuffer(IDirect3DSurface8 *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetRenderTarget(IDirect3DSurface8 *,
-                                                        IDirect3DSurface8 *) {
-    return D3DERR_NOTAVAILABLE;
-}
 HRESULT STDMETHODCALLTYPE DeviceObject::BeginScene() { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE DeviceObject::EndScene() { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE DeviceObject::Clear(DWORD, const D3DRECT *, DWORD, D3DCOLOR,
@@ -112,17 +62,6 @@ HRESULT STDMETHODCALLTYPE DeviceObject::ValidateDevice(DWORD *passes) {
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE DeviceObject::GetInfo(DWORD, void *, DWORD) { return S_FALSE; }
-HRESULT STDMETHODCALLTYPE DeviceObject::SetPaletteEntries(UINT, const PALETTEENTRY *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::GetPaletteEntries(UINT, PALETTEENTRY *) {
-    return D3DERR_NOTAVAILABLE;
-}
-HRESULT STDMETHODCALLTYPE DeviceObject::SetCurrentTexturePalette(UINT) { return D3D_OK; }
-HRESULT STDMETHODCALLTYPE DeviceObject::GetCurrentTexturePalette(UINT *idx) {
-    if (idx) *idx = 0u;
-    return D3D_OK;
-}
 HRESULT STDMETHODCALLTYPE DeviceObject::DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) {
     return D3D_OK;
 }
