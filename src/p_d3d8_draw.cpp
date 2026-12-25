@@ -141,7 +141,90 @@ bool bind_argbuf_45(const DrawDeps &d, DrawEngine::Impl &im,
     return im.bind_vt.table_bind(im.tongs, ctx.enc, kDrawArgBufSlot, hb, arg_off) == 0;
 }
 
+bool prepare_draw(const DrawDeps &d, DrawEngine::Impl &im, DevDrawCtx &ctx,
+                  uint32_t prim_type, const DrawOverride &ov, ResolvedDrawState &ds) noexcept {
+    if (prim_type < 1u || prim_type > 6u || !d.state || !d.shaders) return false;
+    PassTargets t{};
+    if (!im.resolve_targets(d, ctx.dev_h, t)) return false;
+    if (!ensure_pass_open(d, im, ctx, t)) return false;
+    uint32_t th[kMaxStages]{};
+    d.state->get_bound_textures(ctx.dev_h, th);
+    TexInfo texs[kMaxStages]{};
+    DrawStateInput in{};
+    bs_mem::zero_obj(in);
+    in.dev_h = ctx.dev_h;
+    in.rt_w = t.width;
+    in.rt_h = t.height;
+    in.fvf_or_vs = d.shaders->active_vs_handle(ctx.dev_h);
+    in.has_depth = BS_TEX_ID_IS_VALID(t.depth_tex) ? 1u : 0u;
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        if (th[s] != 0u && d.res && d.res->get_tex_info(ctx.dev_h, th[s], texs[s]))
+            in.tex_kinds[s] = static_cast<uint8_t>(texs[s].kind);
+    }
+    if (d.state->build_draw_state(in, ds) != P_D3D8_OK) return false;
+    if (ov.vtx0_stride > 0u) ds.vs_u.stream_strides[0] = ov.vtx0_stride;
+    ResolvedShaders sh{};
+    if (d.shaders->resolve_draw_shaders(ctx.dev_h, ds.ffp_key, sh) != P_D3D8_OK) return false;
+    PsoKey pk{sh.vs_lib.raw, sh.fs_lib.raw, t.color_fmt, t.depth_fmt, 1u,
+              ds.blend_enable, ds.blend_factors, ds.write_mask, kPrimTbl[prim_type].topo_flag};
+    if (ds.ffp_key.alpha_test_en) pk.pso_flags |= BS_CORE_PSO_FLAG_FS_DISCARD;
+    bs_pso_id pid = im.get_pso(d, pk, sh.vs_entry, sh.fs_entry);
+    bs_ds_id dsid = im.get_ds(d, ds.ds_desc);
+    if (!BS_PSO_ID_IS_VALID(pid) || !BS_DS_ID_IS_VALID(dsid)) return false;
+    bs_core_cmd_set_pso_ids_t pso_cmd{pid, bs_pso_id{}, 0u, 0u, 0u};
+    bs_core_cmd_set_ds_ids_t ds_cmd{dsid, ds.stencil_ref, 0u, 0u, 0u};
+    d.frame_svc->vt->enc_set_pso(ctx.enc, &pso_cmd);
+    d.frame_svc->vt->enc_set_ds(ctx.enc, &ds_cmd);
+    d.frame_svc->vt->enc_set_viewport_scissor(ctx.enc, &ds.vp_sc);
+    d.frame_svc->vt->enc_set_raster_state(ctx.enc, &ds.raster);
+    ArgBindIn abi{ds, sh, texs, ov};
+    return bind_argbuf_45(d, im, ctx, abi);
+}
+
 } // namespace
+
+int DrawEngine::scene_begin(uint32_t dev_h) noexcept {
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    ctx->in_scene = true;
+    return P_D3D8_OK;
+}
+
+int DrawEngine::scene_end(uint32_t dev_h) noexcept {
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    ctx->in_scene = false;
+    return P_D3D8_OK;
+}
+
+int DrawEngine::clear(const p_d3d8_wire_clear_req_t &req) noexcept {
+    LockGuard g(&lock_);
+    DevDrawCtx *ctx = impl_ ? impl_->find_or_create_dev(deps_, req.dev_h) : nullptr;
+    if (!ctx) return P_D3D8_ERR_INVALID;
+    if (ctx->pass_open && deps_.frame_svc && deps_.frame_svc->vt) {
+        deps_.frame_svc->vt->emit_end_pass(deps_.frame_svc->anvil, ctx->enc);
+        ctx->pass_open = false;
+    }
+    if ((req.flags & 1u) != 0u) {
+        constexpr float s = 1.0f / 255.0f;
+        ctx->clr_rgba[0] = static_cast<float>((req.color >> 16u) & 0xFFu) * s;
+        ctx->clr_rgba[1] = static_cast<float>((req.color >> 8u) & 0xFFu) * s;
+        ctx->clr_rgba[2] = static_cast<float>(req.color & 0xFFu) * s;
+        ctx->clr_rgba[3] = static_cast<float>((req.color >> 24u) & 0xFFu) * s;
+        ctx->pend_clr_c = true;
+    }
+    if ((req.flags & 2u) != 0u) {
+        ctx->clr_z = req.z;
+        ctx->pend_clr_d = true;
+    }
+    if ((req.flags & 4u) != 0u) {
+        ctx->clr_stencil = req.stencil & 0xFFu;
+        ctx->pend_clr_s = true;
+    }
+    return P_D3D8_OK;
+}
 
 void DrawEngine::Impl::flush_dev_locked(const DrawDeps &d, DevDrawCtx &ctx) noexcept {
     if (!ctx.pass_open && (ctx.pend_clr_c || ctx.pend_clr_d || ctx.pend_clr_s)) {
