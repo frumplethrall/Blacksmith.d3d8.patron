@@ -28,6 +28,8 @@ inline constexpr uint32_t kMaxVsConsts     = 96u;
 inline constexpr uint32_t kMaxPsConsts     = 8u;
 inline constexpr uint32_t kMaxLights       = 8u;
 inline constexpr uint32_t kMaxStages       = 8u;
+inline constexpr uint8_t  kFfpFlagPointList    = 1u << 0;
+inline constexpr uint8_t  kFfpFlagStandaloneVs = 1u << 1;
 enum UtilShaderKind : uint32_t {
     kUtilPresent      = 0u,
     kUtilPresentGamma = 1u,
@@ -91,7 +93,7 @@ struct FfpKey {
     uint8_t     lighting, normalize_n, local_viewer, specular_en;
     uint8_t     color_vertex, fog_en, vtx_fog_mode, tbl_fog_mode;
     uint8_t     range_fog, alpha_test_en, alpha_func, point_sprite;
-    uint8_t     point_scale, flat_shade, stage_count, pad;
+    uint8_t     point_scale, flat_shade, stage_count, ffp_flags;
     FfpStageKey stages[kMaxStages];
 };
 

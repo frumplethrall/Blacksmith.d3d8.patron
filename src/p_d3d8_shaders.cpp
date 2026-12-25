@@ -335,9 +335,10 @@ int ShaderMgr::ensure_ffp_pair(const FfpKey &key, const VtxDeclLayout *custom_de
     AirPair pair;
     int rc = kit_.compile_ffp_pair(key, custom_decl, pair);
     if (rc != P_D3D8_OK) return rc;
+    const bool vs_only = (key.ffp_flags & kFfpFlagStandaloneVs) != 0u;
     bs_lib_id vl = submit_air_lib(pair.vs_air);
-    bs_lib_id fl = submit_air_lib(pair.fs_air);
-    if (!BS_LIB_ID_IS_VALID(vl) || !BS_LIB_ID_IS_VALID(fl)) {
+    bs_lib_id fl = vs_only ? bs_lib_id{} : submit_air_lib(pair.fs_air);
+    if (!BS_LIB_ID_IS_VALID(vl) || (!vs_only && !BS_LIB_ID_IS_VALID(fl))) {
         release_lib(vl);
         release_lib(fl);
         return P_D3D8_ERR_INVALID;

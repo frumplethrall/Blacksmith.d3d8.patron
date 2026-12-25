@@ -17,6 +17,10 @@ constexpr uint8_t kCmpFunc[9]   = {7u, 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u};
 constexpr uint8_t kStencilOp[9] = {0u, 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u};
 constexpr uint8_t kAddrMode[6]  = {2u, 2u, 3u, 0u, 5u, 1u};
 constexpr uint8_t kCullMode[4]  = {0u, 0u, 1u, 2u};
+constexpr uint8_t kWriteMask[16] = {
+    0x0u, 0x8u, 0x4u, 0xCu, 0x2u, 0xAu, 0x6u, 0xEu,
+    0x1u, 0x9u, 0x5u, 0xDu, 0x3u, 0xBu, 0x7u, 0xFu,
+};
 
 float u32_f32(uint32_t u) noexcept { return __builtin_bit_cast(float, u); }
 
@@ -124,7 +128,7 @@ void pack_ds_blend(const DeviceState &st, bool has_depth, ResolvedDrawState &out
         db = 4u;
     }
     out.blend_factors = sb | (db << 5u) | (sb << 10u) | (db << 15u);
-    out.write_mask = (st.rs[168] & 0x0Fu) | 0x10u;
+    out.write_mask = static_cast<uint32_t>(kWriteMask[st.rs[168] & 0x0Fu]) | 0x10u;
 }
 
 void pack_vp_raster(const DeviceState &st, uint32_t rt_w, uint32_t rt_h,
@@ -310,9 +314,11 @@ int StateMgr::build_draw_state(const DrawStateInput &in, ResolvedDrawState &out)
     out.ffp_key.range_fog = st->rs[48] != 0u ? 1u : 0u;
     out.ffp_key.alpha_test_en = st->rs[15] != 0u ? 1u : 0u;
     out.ffp_key.alpha_func = static_cast<uint8_t>(st->rs[25] & 0xFu);
-    out.ffp_key.point_sprite = st->rs[156] != 0u ? 1u : 0u;
-    out.ffp_key.point_scale = st->rs[157] != 0u ? 1u : 0u;
+    const bool is_pt = (in.prim_type == 1u);
+    out.ffp_key.point_sprite = (is_pt && st->rs[156] != 0u) ? 1u : 0u;
+    out.ffp_key.point_scale = (is_pt && st->rs[157] != 0u) ? 1u : 0u;
     out.ffp_key.flat_shade = (st->rs[9] == 1u) ? 1u : 0u;
+    out.ffp_key.ffp_flags = is_pt ? kFfpFlagPointList : 0u;
     out.ffp_key.stage_count = pack_ffp_stages(*st, in.tex_kinds, out.ffp_key, out.fs_u);
     for (uint32_t s = 0u; s < kMaxStages; ++s) {
         pack_sampler(st->tss[s], out.samplers[s]);

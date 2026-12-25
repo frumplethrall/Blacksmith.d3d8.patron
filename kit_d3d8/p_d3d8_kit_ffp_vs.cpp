@@ -228,7 +228,8 @@ ValueId emit_stage_tc(FfpVsCtx &c, uint32_t s, const ValueId *raw_tc) noexcept {
 } // namespace
 
 bool build_ffp_vs_mod(const FfpKey &key, const VtxDeclLayout &decl, Module &m) noexcept {
-    bool with_psize = key.point_scale != 0u || key.point_sprite != 0u || decl.attrs[4u].present != 0u;
+    bool with_psize = ((key.ffp_flags & kFfpFlagPointList) != 0u) &&
+                      (key.point_scale != 0u || key.point_sprite != 0u || decl.attrs[4u].present != 0u);
     bs_mem::Vec<OutputMeta> outs;
     TypeId ret_ty = make_vs_out_schema(m, key.clip_mask, with_psize, outs);
     FuncId fn = m.add_entry("d3d8_ffp_vs_main", Stage::Vertex, ret_ty,

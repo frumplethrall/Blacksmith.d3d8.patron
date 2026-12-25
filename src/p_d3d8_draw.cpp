@@ -175,6 +175,7 @@ bool prepare_draw(const DrawDeps &d, DrawImpl &im, DevDrawCtx &ctx,
     in.rt_h = t.height;
     in.fvf_or_vs = d.shaders->active_vs_handle(ctx.dev_h);
     in.has_depth = BS_TEX_ID_IS_VALID(t.depth_tex) ? 1u : 0u;
+    in.prim_type = prim_type;
     for (uint32_t s = 0u; s < kMaxStages; ++s) {
         if (th[s] != 0u && d.res && d.res->get_tex_info(ctx.dev_h, th[s], texs[s]))
             in.tex_kinds[s] = static_cast<uint8_t>(texs[s].kind);

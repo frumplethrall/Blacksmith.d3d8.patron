@@ -23,7 +23,7 @@ struct StateDeps {
 };
 
 struct DrawStateInput {
-    uint32_t dev_h, rt_w, rt_h, fvf_or_vs, has_depth;
+    uint32_t dev_h, rt_w, rt_h, fvf_or_vs, has_depth, prim_type;
     uint8_t  tex_kinds[kMaxStages];
 };
 

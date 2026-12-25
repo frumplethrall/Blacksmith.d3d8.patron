@@ -57,7 +57,12 @@ int ShaderMgr::resolve_draw_shaders(uint32_t dev_h, const FfpKey &ffp_key,
     bool need_ffp = !BS_LIB_ID_IS_VALID(custom_vs) || !BS_LIB_ID_IS_VALID(custom_ps);
     LibPair ffp{};
     if (need_ffp) {
-        int rc = ensure_ffp_pair(ffp_key, has_custom_decl ? &custom_decl : nullptr, ffp);
+        FfpKey fk;
+        bs_mem::copy_obj(fk, ffp_key);
+        if (!BS_LIB_ID_IS_VALID(custom_vs) && BS_LIB_ID_IS_VALID(custom_ps)) {
+            fk.ffp_flags |= kFfpFlagStandaloneVs;
+        }
+        int rc = ensure_ffp_pair(fk, has_custom_decl ? &custom_decl : nullptr, ffp);
         if (rc != P_D3D8_OK) return rc;
     }
     if (BS_LIB_ID_IS_VALID(custom_vs)) {

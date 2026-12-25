@@ -122,10 +122,18 @@ int ShaderKit::compile_ffp_pair(const FfpKey &key, const VtxDeclLayout *custom_d
         decl = &fvf_decl;
     }
     SmelterModGuard vg(svc_);
+    if (!vg.ops() || !kit::build_ffp_vs_mod(key, *decl, *vg.ops())) return P_D3D8_ERR_INVALID;
+    if ((key.ffp_flags & kFfpFlagStandaloneVs) != 0u) {
+        AirModule vs_only;
+        int rc = finish_single(svc_, vg, BS_SMELTER_STAGE_VS, 1u, vs_only);
+        if (rc != P_D3D8_OK) return rc;
+        out.vs_air = static_cast<bs_mem::Vec<uint8_t> &&>(vs_only.air);
+        out.vs_art = vs_only.art;
+        out.fs_air.clear();
+        return P_D3D8_OK;
+    }
     SmelterModGuard fg(svc_);
-    if (!vg.ops() || !fg.ops()) return P_D3D8_ERR_NOMEM;
-    if (!kit::build_ffp_vs_mod(key, *decl, *vg.ops()) ||
-        !kit::build_ffp_fs_mod(key, *fg.ops())) return P_D3D8_ERR_INVALID;
+    if (!fg.ops() || !kit::build_ffp_fs_mod(key, *fg.ops())) return P_D3D8_ERR_INVALID;
     return finish_pair(svc_, vg, fg, out);
 }
 
