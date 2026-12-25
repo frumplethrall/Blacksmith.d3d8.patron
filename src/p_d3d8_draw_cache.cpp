@@ -192,4 +192,81 @@ bs_ds_id DrawEngine::Impl::get_ds(const DrawDeps &d, const bs_core_ds_stencil_de
     return dsid;
 }
 
+bs_smp_id DrawEngine::Impl::get_smp(const DrawDeps &d, const bs_core_sampler_desc_t &desc) noexcept {
+    uint32_t bb = __builtin_bit_cast(uint32_t, desc.lod_bias);
+    uint32_t mn = __builtin_bit_cast(uint32_t, desc.lod_min);
+    uint32_t mx = __builtin_bit_cast(uint32_t, desc.lod_max);
+    for (size_t i = 0u; i < smps.size(); ++i) {
+        const SmpEntry *s = smps[i].get();
+        if (s && s->min_mag == desc.min_mag_linear && s->addr == desc.addr_clamp &&
+            s->bias_bits == bb && s->min_bits == mn && s->max_bits == mx) {
+            return s->id;
+        }
+    }
+    if (!d.res_svc || !d.res_svc->vt || !d.res_svc->vt->create_smp) return bs_smp_id{};
+    bs_smp_id sid = d.res_svc->vt->create_smp(d.res_svc->res, &desc);
+    if (!BS_SMP_ID_IS_VALID(sid)) return bs_smp_id{};
+    auto ent = bs_mem::make_unique<SmpEntry>();
+    if (ent) {
+        ent->min_mag = desc.min_mag_linear;
+        ent->addr = desc.addr_clamp;
+        ent->bias_bits = bb;
+        ent->min_bits = mn;
+        ent->max_bits = mx;
+        ent->id = sid;
+        smps.push_back(std::move(ent));
+    }
+    return sid;
+}
+
+DevDrawCtx *DrawEngine::Impl::find_or_create_dev(const DrawDeps &d, uint32_t dev_h) noexcept {
+    for (size_t i = 0u; i < devs.size(); ++i) {
+        if (devs[i] && devs[i]->dev_h == dev_h) return devs[i].get();
+    }
+    if (!d.devs || !d.devs->has_device(dev_h)) return nullptr;
+    auto ctx = bs_mem::make_unique<DevDrawCtx>();
+    if (!ctx) return nullptr;
+    ctx->dev_h = dev_h;
+    DevDrawCtx *ptr = ctx.get();
+    devs.push_back(std::move(ctx));
+    return ptr;
+}
+
+bool DrawEngine::Impl::resolve_targets(const DrawDeps &d, uint32_t dev_h,
+                                       PassTargets &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!d.devs) return false;
+    bs_tex_id imp_bb{}, imp_ds{};
+    p_d3d8_wire_pp_t pp{};
+    if (!d.devs->get_implicit_targets(dev_h, imp_bb, imp_ds, pp)) return false;
+    uint32_t rt_h = 0u, ds_h = 0u;
+    d.devs->get_active_targets(dev_h, rt_h, ds_h);
+    const FormatDesc *bbf = find_format(pp.bb_format);
+    const FormatDesc *dsf = pp.auto_ds ? find_format(pp.auto_ds_fmt) : nullptr;
+    out.color_tex = imp_bb;
+    out.color_fmt = bbf ? bbf->mtl_fmt : BS_CORE_FMT_BGRA8_UNORM;
+    out.width = pp.bb_width;
+    out.height = pp.bb_height;
+    if (rt_h >= 1000u && d.res) {
+        TexInfo ti{};
+        if (d.res->get_tex_info(dev_h, rt_h, ti) && BS_TEX_ID_IS_VALID(ti.id)) {
+            out.color_tex = ti.id;
+            out.color_fmt = ti.mtl_fmt;
+            out.width = ti.width;
+            out.height = ti.height;
+        }
+    }
+    if (ds_h >= 1000u && d.res) {
+        TexInfo ti{};
+        if (d.res->get_tex_info(dev_h, ds_h, ti) && BS_TEX_ID_IS_VALID(ti.id)) {
+            out.depth_tex = ti.id;
+            out.depth_fmt = ti.mtl_fmt;
+        }
+    } else if (ds_h != 0u && BS_TEX_ID_IS_VALID(imp_ds)) {
+        out.depth_tex = imp_ds;
+        out.depth_fmt = dsf ? dsf->mtl_fmt : BS_CORE_FMT_D32_FLOAT;
+    }
+    return BS_TEX_ID_IS_VALID(out.color_tex) && out.width > 0u && out.height > 0u;
+}
+
 } // namespace d3d8
