@@ -28,7 +28,7 @@ enum FmtFlags : uint8_t {
 };
 
 enum ConvKind : uint8_t {
-    kConvNone = 0u, kConvRgb24, kConvX1R5G5B5, kConvA1R5G5B5, kConvA4R4G4B4,
+    kConvNone = 0u, kConvRgb24, kConvX8R8G8B8, kConvX1R5G5B5, kConvA1R5G5B5, kConvA4R4G4B4,
     kConvX4R4G4B4, kConvR3G3B2, kConvA8R3G3B2, kConvP8, kConvA8P8, kConvL8,
     kConvA8L8, kConvA4L4, kConvL6V5U5, kConvX8L8V8U8, kConvW11V11U10,
     kConvA2W10V10U10, kConvUyvy, kConvYuy2, kConvCount,
@@ -51,7 +51,7 @@ constexpr uint8_t kConvRt = kFmtTex | kFmtRt | kFmtConv;
 constexpr std::array<FormatDesc, 39> kFormatTable = {{
     {P_D3D8_FMT_R8G8B8,       80u,  BS_PIXEL_FMT_BGRA8_UNORM,       3u,  1u, kConvRt, kConvRgb24},
     {P_D3D8_FMT_A8R8G8B8,     80u,  BS_PIXEL_FMT_BGRA8_UNORM,       4u,  1u, kTexRt, kConvNone},
-    {P_D3D8_FMT_X8R8G8B8,     80u,  BS_PIXEL_FMT_BGRA8_UNORM,       4u,  1u, kDispRt, kConvNone},
+    {P_D3D8_FMT_X8R8G8B8,     80u,  BS_PIXEL_FMT_BGRA8_UNORM,       4u,  1u, kDispRt | kFmtConv, kConvX8R8G8B8},
     {P_D3D8_FMT_R5G6B5,       40u,  BS_PIXEL_FMT_B5G6R5_UNORM,      2u,  1u, kDispRt, kConvNone},
     {P_D3D8_FMT_X1R5G5B5,     80u,  BS_PIXEL_FMT_BGRA8_UNORM,       2u,  1u, kDispRt | kFmtConv, kConvX1R5G5B5},
     {P_D3D8_FMT_A1R5G5B5,     80u,  BS_PIXEL_FMT_BGRA8_UNORM,       2u,  1u, kConvRt, kConvA1R5G5B5},

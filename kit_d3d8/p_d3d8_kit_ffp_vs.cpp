@@ -86,8 +86,14 @@ ValueId pick_mat(FfpVsCtx &c, uint32_t mat_off, uint32_t src_idx) noexcept {
     if (!c.key.color_vertex) return mcol;
     uint32_t so = static_cast<uint32_t>(offsetof(FfpVsUniforms, color_src) + src_idx * 4u);
     ValueId sel = emit_buf_load(c.m, c.b, c.vs_u, 2u, c.m.c_i32(static_cast<int32_t>(so)), c.m.ty_i32(), 4u);
-    ValueId v = c.b.select(c.b.icmp(ICmpPred::Eq, sel, c.m.c_i32(1)), c.vtx_diff, mcol);
-    return c.b.select(c.b.icmp(ICmpPred::Eq, sel, c.m.c_i32(2)), c.vtx_spec, v);
+    ValueId v = mcol;
+    if (c.decl.attrs[5u].present) {
+        v = c.b.select(c.b.icmp(ICmpPred::Eq, sel, c.m.c_i32(1)), c.vtx_diff, v);
+    }
+    if (c.decl.attrs[6u].present) {
+        v = c.b.select(c.b.icmp(ICmpPred::Eq, sel, c.m.c_i32(2)), c.vtx_spec, v);
+    }
+    return v;
 }
 
 void emit_one_light(FfpVsCtx &c, uint32_t li, const LightMat &lm) noexcept {
@@ -151,7 +157,10 @@ void emit_ffp_lighting(FfpVsCtx &c) noexcept {
     }
     ValueId md = pick_mat(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_diffuse)), 0u);
     ValueId ma = pick_mat(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_ambient)), 2u);
-    ValueId ms = pick_mat(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_specular)), 1u);
+    ValueId raw_ms = load_vs_f4(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_specular)));
+    ValueId ms = c.b.insert_elt(
+        pick_mat(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_specular)), 1u),
+        c.b.extract_elt(raw_ms, 3u), 3u);
     ValueId me = pick_mat(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, mat_emissive)), 3u);
     ValueId ga = load_vs_f4(c, static_cast<uint32_t>(offsetof(FfpVsUniforms, global_ambient)));
     c.out_diff = c.b.binop(Op::FAdd, me, c.b.binop(Op::FMul, ma, ga));
@@ -218,7 +227,17 @@ ValueId emit_stage_tc(FfpVsCtx &c, uint32_t s, const ValueId *raw_tc) noexcept {
         ValueId r = c.b.binop(Op::FSub, u, c.b.binop(Op::FMul, n, splat_scalar(c.m, c.b, k, 3u)));
         tc = make_v4_3s(c.b, r, c.m.c_float(1.0f));
     }
-    if ((st.tex_xform_flags & 0xFFu) != 0u) {
+    if ((st.tex_xform_flags & 0x07u) != 0u) {
+        if (st.texgen_mode == 0u) {
+            const VtxAttr &ta = c.decl.attrs[7u + (st.tex_coord_idx & 7u)];
+            if (ta.present && ta.type == 0u) {
+                tc = c.b.make_f4(c.b.extract_elt(tc, 0u), c.m.c_float(1.0f),
+                                 c.m.c_float(0.0f), c.m.c_float(0.0f));
+            } else if (ta.present && (ta.type == 1u || ta.type == 6u)) {
+                tc = c.b.make_f4(c.b.extract_elt(tc, 0u), c.b.extract_elt(tc, 1u),
+                                 c.m.c_float(1.0f), c.m.c_float(0.0f));
+            }
+        }
         int32_t mo = static_cast<int32_t>(offsetof(FfpVsUniforms, tex_mat) + s * 64u);
         tc = mat4_mul_v4(c.m, c.b, c.vs_u, 2u, c.m.c_i32(mo), tc);
     }

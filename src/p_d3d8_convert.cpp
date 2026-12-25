@@ -31,6 +31,10 @@ void row_rgb24(uint8_t *d, const uint8_t *s, uint32_t w, const uint32_t *) noexc
     for (uint32_t x = 0u; x < w; ++x) put_bgra(d + x * 4u, s[x * 3u], s[x * 3u + 1u], s[x * 3u + 2u], 255u);
 }
 
+void row_x8r8g8b8(uint8_t *d, const uint8_t *s, uint32_t w, const uint32_t *) noexcept {
+    for (uint32_t x = 0u; x < w; ++x) put_bgra(d + x * 4u, s[x * 4u], s[x * 4u + 1u], s[x * 4u + 2u], 255u);
+}
+
 void row_1555(uint8_t *d, const uint8_t *s, uint32_t w, bool use_alpha) noexcept {
     for (uint32_t x = 0u; x < w; ++x) {
         uint16_t p = rd16(s + x * 2u);
@@ -142,6 +146,7 @@ void row_l6v5u5(uint8_t *d, const uint8_t *s, uint32_t w, const uint32_t *) noex
 constexpr std::array<RowFn, kConvCount> make_conv_table() noexcept {
     std::array<RowFn, kConvCount> t{};
     t[kConvRgb24] = &row_rgb24;
+    t[kConvX8R8G8B8] = &row_x8r8g8b8;
     t[kConvX1R5G5B5] = &row_x1r5g5b5;
     t[kConvA1R5G5B5] = &row_a1r5g5b5;
     t[kConvA4R4G4B4] = &row_a4r4g4b4;
