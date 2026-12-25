@@ -48,12 +48,14 @@ ValueId sample_ffp_stage(FfpFsCtx &c, uint32_t s, ValueId tc) noexcept {
     ValueId smp = ab_load_smp(c.m, c.b, c.ab, kAbSamplerBase + s);
     ValueId col;
     if (st.tex_kind == 1u) {
-        col = c.b.sample_cube(ab_load_texcube(c.m, c.b, c.ab, kAbTexCubeBase + s), smp, v4_xyz(c.b, uv));
+        col = c.b.sample_cube(ab_load_texcube(c.m, c.b, c.ab, kAbTexCubeBase + s), smp,
+                              v4_xyz(c.b, uv), ValueId{}, ValueId{});
     } else if (st.tex_kind == 2u) {
-        col = c.b.sample_3d(ab_load_tex3d(c.m, c.b, c.ab, kAbTex3dBase + s), smp, v4_xyz(c.b, uv));
+        col = c.b.sample_3d(ab_load_tex3d(c.m, c.b, c.ab, kAbTex3dBase + s), smp,
+                            v4_xyz(c.b, uv), ValueId{}, ValueId{});
     } else {
-        col = c.b.sample_2d_ext(ab_load_tex2d(c.m, c.b, c.ab, kAbTex2dBase + s), smp, v4_xy(c.b, uv),
-                                ValueId{}, ValueId{}, ValueId{});
+        col = c.b.sample_2d_ext(ab_load_tex2d(c.m, c.b, c.ab, kAbTex2dBase + s), smp,
+                                v4_xy(c.b, uv), ValueId{}, false, ValueId{}, ValueId{});
     }
     if (c.has_bump && c.has_bump_lum) {
         int32_t lo = static_cast<int32_t>(offsetof(FfpFsUniforms, bump_lum) + s * 16u);
@@ -155,5 +157,101 @@ constexpr std::array<TexOpFn, 27> kTexOps = {
     &op_dot3, &op_mad, &op_lerp,
 };
 
+bool arg_is_tex(uint8_t a) noexcept {
+    return (a & 0x0Fu) == 2u;
+}
+
+bool stage_uses_tex(const FfpStageKey &st) noexcept {
+    uint8_t co = st.color_op;
+    uint8_t ao = st.alpha_op;
+    return arg_is_tex(st.color_arg1) || arg_is_tex(st.color_arg2) || arg_is_tex(st.color_arg0) ||
+           arg_is_tex(st.alpha_arg1) || arg_is_tex(st.alpha_arg2) || arg_is_tex(st.alpha_arg0) ||
+           co == 13u || co == 15u || co == 22u || co == 23u || ao == 13u || ao == 15u;
+}
+
+ValueId emit_table_fog(FfpFsCtx &c, ValueId fpos, ValueId vtx_fog) noexcept {
+    if (!c.key.fog_en || c.key.tbl_fog_mode == 0u) return vtx_fog;
+    ValueId fa = emit_buf_load(c.m, c.b, c.fs_u, 2u,
+                               c.m.c_i32(static_cast<int32_t>(offsetof(FfpFsUniforms, fog_alpha))),
+                               c.m.ty_f4(), 16u);
+    ValueId z = c.b.extract_elt(fpos, 2u);
+    if (c.key.tbl_fog_mode == 3u) {
+        ValueId span = fmax_s(c.b, c.b.binop(Op::FSub, c.b.extract_elt(fa, 1u), c.b.extract_elt(fa, 0u)),
+                              c.m.c_float(1e-6f));
+        return sat_s(c.m, c.b, c.b.binop(Op::FDiv, c.b.binop(Op::FSub, c.b.extract_elt(fa, 1u), z), span));
+    }
+    ValueId dz = c.b.binop(Op::FMul, c.b.extract_elt(fa, 2u), z);
+    ValueId ex = (c.key.tbl_fog_mode == 2u) ? c.b.binop(Op::FMul, dz, dz) : dz;
+    ValueId pw = c.b.binop(Op::FMul, c.m.c_float(-1.44269504f), ex);
+    return sat_s(c.m, c.b, c.b.air_unary("air.fast_exp2.f32", pw, true));
+}
+
 } // namespace
+
+bool build_ffp_fs_mod(const FfpKey &key, Module &m) noexcept {
+    Interp ci = key.flat_shade ? Interp::Flat : Interp::Perspective;
+    static constexpr const char *kTcSem[8] = {
+        "user(locn3)", "user(locn4)", "user(locn5)", "user(locn6)",
+        "user(locn7)", "user(locn8)", "user(locn9)", "user(locn10)",
+    };
+    bs_mem::Vec<TypeId> ptys{m.ty_ptr(m.ty_i8(), 2u), m.ty_f4(), m.ty_f4(), m.ty_float()};
+    bs_mem::Vec<ParamMeta> pmeta{pm_argbuf(kDrawArgBufSlot),
+        pm_frag_in("user(locn0)", "float4", "diff", ci),
+        pm_frag_in("user(locn1)", "float4", "spec", ci),
+        pm_frag_in("user(locn2)", "float", "fog")};
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        ptys.push_back(m.ty_f4());
+        pmeta.push_back(pm_frag_in(kTcSem[s], "float4", "tc"));
+    }
+    uint32_t pt_idx = 0u;
+    uint32_t fp_idx = 0u;
+    if (key.point_sprite) {
+        pt_idx = static_cast<uint32_t>(ptys.size());
+        ptys.push_back(m.ty_f2());
+        pmeta.push_back(pm_point_coord());
+    }
+    if (key.fog_en && key.tbl_fog_mode != 0u) {
+        fp_idx = static_cast<uint32_t>(ptys.size());
+        ptys.push_back(m.ty_f4());
+        pmeta.push_back(pm_frag_pos());
+    }
+    FuncId fn = m.add_entry("d3d8_ffp_fs_main", Stage::Fragment, m.ty_f4(), ptys, pmeta, {om_rt(0u)});
+    Builder b(m, fn);
+    ValueId ab = b.param(0u);
+    ValueId fs_u = ab_load_buf(m, b, ab, kAbFsUniforms, 2u);
+    ValueId tfac = emit_buf_load(m, b, fs_u, 2u, m.c_i32(0), m.ty_f4(), 16u);
+    ValueId z = m.c_float(0.0f);
+    ValueId z4 = m.c_f4(0.0f, 0.0f, 0.0f, 0.0f);
+    ValueId w4 = m.c_f4(1.0f, 1.0f, 1.0f, 1.0f);
+    FfpFsCtx c{m, b, key, ab, fs_u, b.param(1u), b.param(2u), b.param(1u), z4, tfac, w4,
+               z4, z4, z4, z, z, z, pt_idx ? b.param(pt_idx) : b.make_f2(z, z), 0u, false, false};
+    uint32_t nst = key.stage_count < kMaxStages ? key.stage_count : kMaxStages;
+    for (uint32_t s = 0u; s < nst; ++s) {
+        const FfpStageKey &st = key.stages[s];
+        if (st.color_op <= 1u || st.color_op >= kTexOps.size()) break;
+        c.stage = s;
+        if (stage_uses_tex(st)) c.tex = sample_ffp_stage(c, s, b.param(4u + s));
+        c.a0 = fetch_ta(c, st.color_arg0);
+        c.a1 = fetch_ta(c, st.color_arg1);
+        c.a2 = fetch_ta(c, st.color_arg2);
+        ValueId res = kTexOps[st.color_op](c);
+        if (st.alpha_op >= 2u && st.alpha_op < kTexOps.size()) {
+            c.a0 = fetch_ta(c, st.alpha_arg0);
+            c.a1 = fetch_ta(c, st.alpha_arg1);
+            c.a2 = fetch_ta(c, st.alpha_arg2);
+            res = b.insert_elt(res, b.extract_elt(kTexOps[st.alpha_op](c), 3u), 3u);
+        }
+        if (st.result_to_temp) c.tmp = res;
+        else c.cur = res;
+    }
+    ValueId col = c.cur;
+    if (key.specular_en) {
+        ValueId sum = sat_v4(m, b, b.binop(Op::FAdd, col, c.spec));
+        col = b.insert_elt(sum, b.extract_elt(col, 3u), 3u);
+    }
+    ValueId fog_v = fp_idx ? emit_table_fog(c, b.param(fp_idx), b.param(3u)) : b.param(3u);
+    b.ret(emit_fs_tail(m, b, fs_u, col, fog_v, key));
+    return true;
+}
+
 } // namespace d3d8::kit
