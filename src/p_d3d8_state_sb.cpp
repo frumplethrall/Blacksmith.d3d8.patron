@@ -85,5 +85,81 @@ void populate_sb(StateBlock &sb, const DeviceState &st, uint32_t sbt) noexcept {
     }
 }
 
+void apply_sb(const StateBlock &sb, DeviceState &st) noexcept {
+    for (size_t i = 0u; i < sb.rs.size(); ++i) st.rs[sb.rs[i].state] = sb.rs[i].val;
+    for (size_t i = 0u; i < sb.tss.size(); ++i) st.tss[sb.tss[i].stage][sb.tss[i].type] = sb.tss[i].val;
+    for (size_t i = 0u; i < sb.xforms.size(); ++i) {
+        if (sb.xforms[i]) {
+            if (float *d = sb_xform_ptr(st, sb.xforms[i]->type))
+                for (uint32_t k = 0u; k < 16u; ++k) d[k] = sb.xforms[i]->m[k];
+        }
+    }
+    if (sb.has_vp) {
+        st.vp_set = 1u;
+        bs_mem::copy_obj(st.vp, sb.vp);
+    }
+    if (sb.has_mat) bs_mem::copy_obj(st.mat, sb.mat);
+    if (sb.has_ib) {
+        st.ib_h = sb.ib_h;
+        st.base_vtx = sb.base_vtx;
+    }
+    for (uint32_t p = 0u; p < kClipMax; ++p) {
+        if ((sb.clip_mask & (1u << p)) != 0u)
+            for (uint32_t k = 0u; k < 4u; ++k) st.clip_planes[p][k] = sb.clip_planes[p][k];
+    }
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        if ((sb.tex_mask & (1u << s)) != 0u) st.tex_h[s] = sb.tex_h[s];
+        if ((sb.vb_mask & (1u << s)) != 0u) {
+            st.vb_h[s] = sb.vb_h[s];
+            st.vb_stride[s] = sb.vb_stride[s];
+        }
+    }
+    for (size_t i = 0u; i < sb.lights.size(); ++i) {
+        if (!sb.lights[i]) continue;
+        LightSlot *dst = nullptr;
+        for (size_t j = 0u; j < st.lights.size(); ++j)
+            if (st.lights[j] && st.lights[j]->index == sb.lights[i]->index) dst = st.lights[j].get();
+        if (!dst) {
+            auto ns = bs_mem::make_unique<LightSlot>();
+            if (!ns) continue;
+            ns->index = sb.lights[i]->index;
+            dst = ns.get();
+            st.lights.push_back(std::move(ns));
+        }
+        if (sb.lights[i]->defined) {
+            bs_mem::copy_obj(dst->desc, sb.lights[i]->desc);
+            dst->defined = 1u;
+        }
+        dst->enabled = sb.lights[i]->enabled;
+    }
+}
+
+void capture_sb(StateBlock &sb, const DeviceState &st) noexcept {
+    for (size_t i = 0u; i < sb.rs.size(); ++i) sb.rs[i].val = st.rs[sb.rs[i].state];
+    for (size_t i = 0u; i < sb.tss.size(); ++i) sb.tss[i].val = st.tss[sb.tss[i].stage][sb.tss[i].type];
+    for (size_t i = 0u; i < sb.xforms.size(); ++i) {
+        if (sb.xforms[i]) {
+            const float *s = sb_xform_ptr(const_cast<DeviceState &>(st), sb.xforms[i]->type);
+            if (s) for (uint32_t k = 0u; k < 16u; ++k) sb.xforms[i]->m[k] = s[k];
+        }
+    }
+    if (sb.has_vp) bs_mem::copy_obj(sb.vp, st.vp);
+    if (sb.has_mat) bs_mem::copy_obj(sb.mat, st.mat);
+    if (sb.has_ib) {
+        sb.ib_h = st.ib_h;
+        sb.base_vtx = st.base_vtx;
+    }
+    for (uint32_t p = 0u; p < kClipMax; ++p)
+        if ((sb.clip_mask & (1u << p)) != 0u)
+            for (uint32_t k = 0u; k < 4u; ++k) sb.clip_planes[p][k] = st.clip_planes[p][k];
+    for (uint32_t s = 0u; s < kMaxStages; ++s) {
+        if ((sb.tex_mask & (1u << s)) != 0u) sb.tex_h[s] = st.tex_h[s];
+        if ((sb.vb_mask & (1u << s)) != 0u) {
+            sb.vb_h[s] = st.vb_h[s];
+            sb.vb_stride[s] = st.vb_stride[s];
+        }
+    }
+}
+
 } // namespace
 } // namespace d3d8
