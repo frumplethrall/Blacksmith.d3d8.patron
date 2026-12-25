@@ -28,6 +28,77 @@ static int test_shader_validators(void) {
     return 0;
 }
 
+static void test_kind4_com_resources(IDirect3DDevice8 *dev) {
+    IDirect3DVertexBuffer8 *vb = NULL;
+    IDirect3DIndexBuffer8 *ib = NULL;
+    IDirect3DTexture8 *t2d = NULL;
+    IDirect3DCubeTexture8 *cube = NULL;
+    IDirect3DVolumeTexture8 *vol = NULL;
+    IDirect3DVolume8 *vlvl = NULL;
+    IDirect3DSurface8 *rt = NULL, *ds = NULL, *img = NULL, *lvl = NULL;
+    BYTE *bits = NULL;
+    D3DLOCKED_RECT lr;
+    D3DLOCKED_BOX lb;
+    D3DVERTEXBUFFER_DESC vbd;
+    D3DINDEXBUFFER_DESC ibd;
+    D3DVOLUME_DESC vold;
+    PALETTEENTRY pal[256];
+    UINT cur_pal = 0u;
+    if (IDirect3DDevice8_CreateVertexBuffer(dev, 64u, 0u, D3DFVF_XYZ, D3DPOOL_MANAGED, &vb) == D3D_OK && vb) {
+        if (IDirect3DVertexBuffer8_Lock(vb, 0u, 64u, &bits, 0u) == D3D_OK) IDirect3DVertexBuffer8_Unlock(vb);
+        (void)IDirect3DVertexBuffer8_GetDesc(vb, &vbd);
+        IDirect3DVertexBuffer8_Release(vb);
+    }
+    if (IDirect3DDevice8_CreateIndexBuffer(dev, 32u, 0u, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib) == D3D_OK && ib) {
+        if (IDirect3DIndexBuffer8_Lock(ib, 0u, 32u, &bits, 0u) == D3D_OK) IDirect3DIndexBuffer8_Unlock(ib);
+        (void)IDirect3DIndexBuffer8_GetDesc(ib, &ibd);
+        IDirect3DIndexBuffer8_Release(ib);
+    }
+    if (IDirect3DDevice8_CreateTexture(dev, 16u, 16u, 0u, 0u, D3DFMT_A8R8G8B8,
+                                       D3DPOOL_MANAGED, &t2d) == D3D_OK && t2d) {
+        if (IDirect3DTexture8_LockRect(t2d, 0u, &lr, NULL, 0u) == D3D_OK) {
+            IDirect3DTexture8_UnlockRect(t2d, 0u);
+        }
+        if (IDirect3DTexture8_GetSurfaceLevel(t2d, 0u, &lvl) == D3D_OK && lvl) {
+            IDirect3DSurface8_Release(lvl);
+        }
+        IDirect3DTexture8_Release(t2d);
+    }
+    if (IDirect3DDevice8_CreateCubeTexture(dev, 8u, 1u, 0u, D3DFMT_A8R8G8B8,
+                                           D3DPOOL_MANAGED, &cube) == D3D_OK && cube) {
+        if (IDirect3DCubeTexture8_LockRect(cube, D3DCUBEMAP_FACE_POSITIVE_X, 0u,
+                                           &lr, NULL, 0u) == D3D_OK) {
+            IDirect3DCubeTexture8_UnlockRect(cube, D3DCUBEMAP_FACE_POSITIVE_X, 0u);
+        }
+        IDirect3DCubeTexture8_Release(cube);
+    }
+    if (IDirect3DDevice8_CreateVolumeTexture(dev, 8u, 8u, 4u, 1u, 0u, D3DFMT_A8R8G8B8,
+                                             D3DPOOL_MANAGED, &vol) == D3D_OK && vol) {
+        if (IDirect3DVolumeTexture8_LockBox(vol, 0u, &lb, NULL, 0u) == D3D_OK) {
+            IDirect3DVolumeTexture8_UnlockBox(vol, 0u);
+        }
+        if (IDirect3DVolumeTexture8_GetVolumeLevel(vol, 0u, &vlvl) == D3D_OK && vlvl) {
+            (void)IDirect3DVolume8_GetDesc(vlvl, &vold);
+            IDirect3DVolume8_Release(vlvl);
+        }
+        IDirect3DVolumeTexture8_Release(vol);
+    }
+    (void)IDirect3DDevice8_CreateRenderTarget(dev, 16u, 16u, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+    (void)IDirect3DDevice8_CreateDepthStencilSurface(dev, 16u, 16u, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, &ds);
+    (void)IDirect3DDevice8_CreateImageSurface(dev, 16u, 16u, D3DFMT_A8R8G8B8, &img);
+    if (rt && img) (void)IDirect3DDevice8_CopyRects(dev, img, NULL, 0u, rt, NULL);
+    if (img) (void)IDirect3DDevice8_GetFrontBuffer(dev, img);
+    (void)IDirect3DDevice8_SetRenderTarget(dev, rt, ds);
+    if (rt) IDirect3DSurface8_Release(rt);
+    if (ds) IDirect3DSurface8_Release(ds);
+    if (img) IDirect3DSurface8_Release(img);
+    ZeroMemory(pal, sizeof(pal));
+    (void)IDirect3DDevice8_SetPaletteEntries(dev, 0u, pal);
+    (void)IDirect3DDevice8_GetPaletteEntries(dev, 0u, pal);
+    (void)IDirect3DDevice8_SetCurrentTexturePalette(dev, 0u);
+    (void)IDirect3DDevice8_GetCurrentTexturePalette(dev, &cur_pal);
+}
+
 static int test_kind3_com_surfaces(IDirect3D8 *d81) {
     D3DCAPS8 caps;
     D3DDISPLAYMODE mode;
@@ -61,6 +132,7 @@ static int test_kind3_com_surfaces(IDirect3D8 *d81) {
         }
         IDirect3DDevice8_GetGammaRamp(dev, &ramp);
         IDirect3DDevice8_SetGammaRamp(dev, 0u, &ramp);
+        test_kind4_com_resources(dev);
         (void)IDirect3DDevice8_Reset(dev, &pp);
         IDirect3DDevice8_Release(dev);
     }
