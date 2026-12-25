@@ -70,6 +70,15 @@ public:
     int get_gamma(uint32_t dev_h, uint32_t sc_h, p_d3d8_wire_gamma_t &out) noexcept;
     void add_default_pool_ref(uint32_t dev_h, int32_t delta) noexcept;
 
+    using DestroyHookFn = void (*)(void *ctx, uint32_t dev_h) noexcept;
+    void set_destroy_hook(DestroyHookFn fn, void *ctx) noexcept;
+    bool has_device(uint32_t dev_h) noexcept;
+    bool get_implicit_targets(uint32_t dev_h, bs_tex_id &out_bb, bs_tex_id &out_ds,
+                              p_d3d8_wire_pp_t &out_pp) noexcept;
+    int  set_active_targets(uint32_t dev_h, uint32_t rt_h, uint32_t ds_h,
+                            uint32_t flags) noexcept;
+    bool get_active_targets(uint32_t dev_h, uint32_t &out_rt, uint32_t &out_ds) noexcept;
+
 private:
     struct SwapChainSlot {
         bool                active;
@@ -83,6 +92,7 @@ private:
     struct DeviceSlot {
         bool     active;
         uint32_t handle, sdk_version, behavior_flags, implicit_sc_h, default_live;
+        uint32_t active_rt_h, active_ds_h;
         uint64_t frame_n;
     };
 
@@ -94,6 +104,8 @@ private:
     DeviceDeps    deps_;
     bs_lock_t     lock_;
     uint32_t      next_handle_;
+    DestroyHookFn destroy_hook_;
+    void         *destroy_ctx_;
     DeviceSlot    devs_[kMaxDevices];
     SwapChainSlot scs_[kMaxSwapChains];
 };

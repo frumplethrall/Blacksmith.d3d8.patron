@@ -56,7 +56,8 @@ void ForgeTexGuard::reset() noexcept {
 }
 
 DeviceMgr::DeviceMgr(const DeviceDeps &deps) noexcept
-    : deps_(deps), lock_(BS_LOCK_INIT), next_handle_(1u), devs_{}, scs_{} {}
+    : deps_(deps), lock_(BS_LOCK_INIT), next_handle_(1u), destroy_hook_(nullptr),
+      destroy_ctx_(nullptr), devs_{}, scs_{} {}
 
 DeviceMgr::~DeviceMgr() noexcept {
     LockGuard guard(&lock_);
@@ -180,12 +181,25 @@ int DeviceMgr::create_device(const p_d3d8_wire_dev_create_req_t &req,
     sc->handle = next_handle_++;
     sc->dev_h = dev->handle;
     dev->implicit_sc_h = sc->handle;
+    dev->active_rt_h = sc->bb_h;
+    dev->active_ds_h = sc->ds_h;
     init_identity_gamma(sc->gamma);
+    dev->active_rt_h = sc->bb_h;
+    dev->active_ds_h = sc->ds_h;
     out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
     return P_D3D8_OK;
 }
 
 int DeviceMgr::destroy_device(uint32_t dev_h) noexcept {
+    DestroyHookFn hook = nullptr;
+    void *hook_ctx = nullptr;
+    {
+        LockGuard guard(&lock_);
+        if (!find_dev(dev_h)) return P_D3D8_ERR_INVALID;
+        hook = destroy_hook_;
+        hook_ctx = destroy_ctx_;
+    }
+    if (hook) hook(hook_ctx, dev_h);
     LockGuard guard(&lock_);
     DeviceSlot *dev = find_dev(dev_h);
     if (!dev) return P_D3D8_ERR_INVALID;
@@ -228,6 +242,8 @@ int DeviceMgr::reset_device(const p_d3d8_wire_dev_reset_req_t &req,
         sc->pp = saved_pp;
         return fail_rep(out, rc);
     }
+    dev->active_rt_h = sc->bb_h;
+    dev->active_ds_h = sc->ds_h;
     out = {P_D3D8_OK, dev->handle, sc->handle, sc->bb_h, sc->ds_h, 0u, sc->pp};
     return P_D3D8_OK;
 }
@@ -308,6 +324,48 @@ void DeviceMgr::add_default_pool_ref(uint32_t dev_h, int32_t delta) noexcept {
         uint32_t sub = static_cast<uint32_t>(-delta);
         dev->default_live = (dev->default_live > sub) ? (dev->default_live - sub) : 0u;
     }
+}
+
+void DeviceMgr::set_destroy_hook(DestroyHookFn fn, void *ctx) noexcept {
+    LockGuard guard(&lock_);
+    destroy_hook_ = fn;
+    destroy_ctx_ = ctx;
+}
+
+bool DeviceMgr::has_device(uint32_t dev_h) noexcept {
+    LockGuard guard(&lock_);
+    return find_dev(dev_h) != nullptr;
+}
+
+bool DeviceMgr::get_implicit_targets(uint32_t dev_h, bs_tex_id &out_bb, bs_tex_id &out_ds,
+                                     p_d3d8_wire_pp_t &out_pp) noexcept {
+    LockGuard guard(&lock_);
+    SwapChainSlot *sc = find_sc(dev_h, 0u);
+    if (!sc) return false;
+    out_bb = sc->bb_tex.id();
+    out_ds = sc->ds_tex.id();
+    out_pp = sc->pp;
+    return true;
+}
+
+int DeviceMgr::set_active_targets(uint32_t dev_h, uint32_t rt_h, uint32_t ds_h,
+                                  uint32_t flags) noexcept {
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(dev_h);
+    SwapChainSlot *sc = find_sc(dev_h, 0u);
+    if (!dev || !sc) return P_D3D8_ERR_INVALID;
+    if ((flags & 1u) != 0u) dev->active_rt_h = (rt_h != 0u) ? rt_h : sc->bb_h;
+    if ((flags & 2u) != 0u) dev->active_ds_h = ds_h;
+    return P_D3D8_OK;
+}
+
+bool DeviceMgr::get_active_targets(uint32_t dev_h, uint32_t &out_rt, uint32_t &out_ds) noexcept {
+    LockGuard guard(&lock_);
+    DeviceSlot *dev = find_dev(dev_h);
+    if (!dev) return false;
+    out_rt = dev->active_rt_h;
+    out_ds = dev->active_ds_h;
+    return true;
 }
 
 } // namespace d3d8
