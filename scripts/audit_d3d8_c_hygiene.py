@@ -74,7 +74,9 @@ def _check_cpp_heap_ops(clean: str) -> list[str]:
     for m in CPP_NEW_RE.finditer(clean):
         pre = clean[:m.start()].rstrip()
         post = clean[m.end():].lstrip()
-        if pre.endswith("::") and post.startswith("("):
+        if (pre.endswith("::") and post.startswith("(")) or (pre.endswith("<") and post.startswith(">")):
+            continue
+        if pre.endswith((".", ">")):
             continue
         out.append("raw C++ new forbidden (use bs_mem::create/make_unique or placement ::new)")
         break
