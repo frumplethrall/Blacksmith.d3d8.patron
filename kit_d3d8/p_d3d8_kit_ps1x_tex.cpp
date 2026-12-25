@@ -162,5 +162,66 @@ bool op_m3x3_spec(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
     return true;
 }
 
+template <bool Sample>
+bool op_texdp3(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    uint32_t st = stage_of(in.dst);
+    ValueId d = m3_row_dot(s, in);
+    if constexpr (Sample) {
+        ValueId c = s.b.make_f4(d, s.m.c_float(0.0f), s.m.c_float(0.0f), s.m.c_float(1.0f));
+        s.t[st] = ps_sample_stage(s, st, c, stage_kind(tail, st));
+    } else {
+        s.t[st] = splat_scalar(s.m, s.b, d, 4u);
+    }
+    return true;
+}
+
+bool op_texdepth(PsState &s, const PsInst &in, const FfpKey &) noexcept {
+    ValueId v = ps_read_raw(s, in.dst);
+    s.depth_out = emit_depth_div(s, s.b.extract_elt(v, 0u), s.b.extract_elt(v, 1u));
+    return true;
+}
+
+using PsTexFn = bool (*)(PsState &, const PsInst &, const FfpKey &) noexcept;
+
+struct PsTexEntry {
+    uint16_t op;
+    uint8_t  src_13, src_14;
+    PsTexFn  fn;
+};
+
+constexpr std::array<PsTexEntry, 20> kPsTexOps = {{
+    {64u, 0u, 1u, &op_texcoord},           {65u, 0u, 0u, &op_texkill},
+    {66u, 0u, 1u, &op_tex},                {67u, 1u, 1u, &op_texbem<false>},
+    {68u, 1u, 1u, &op_texbem<true>},       {69u, 1u, 1u, &op_texreg2<3u, 0u, 4u>},
+    {70u, 1u, 1u, &op_texreg2<1u, 2u, 4u>},{71u, 1u, 1u, &op_m3x2_pad},
+    {72u, 1u, 1u, &op_m3x2_tex},           {73u, 1u, 1u, &op_m3x3_pad},
+    {74u, 1u, 1u, &op_m3x3_out<true>},     {75u, 1u, 1u, &op_m3x3_out<false>},
+    {76u, 2u, 2u, &op_m3x3_spec<false>},   {77u, 1u, 1u, &op_m3x3_spec<true>},
+    {82u, 1u, 1u, &op_texreg2<0u, 1u, 2u>},{83u, 1u, 1u, &op_texdp3<true>},
+    {84u, 1u, 1u, &op_m3x2_depth},         {85u, 1u, 1u, &op_texdp3<false>},
+    {86u, 1u, 1u, &op_m3x3_out<false>},    {87u, 0u, 0u, &op_texdepth},
+}};
+
+const PsTexEntry *find_ps_tex(uint32_t op) noexcept {
+    for (const auto &e : kPsTexOps) {
+        if (e.op == op) return &e;
+    }
+    return nullptr;
+}
+
 } // namespace
+
+int ps_tex_op_arity(uint32_t op, uint32_t ver_minor, uint8_t &has_dst, uint8_t &num_src) noexcept {
+    const PsTexEntry *e = find_ps_tex(op);
+    if (!e) return 0;
+    has_dst = 1u;
+    num_src = (ver_minor >= 4u) ? e->src_14 : e->src_13;
+    return 1;
+}
+
+bool ps_try_tex_op(PsState &s, const PsInst &in, const FfpKey &tail) noexcept {
+    const PsTexEntry *e = find_ps_tex(in.op);
+    return e ? e->fn(s, in, tail) : false;
+}
+
 } // namespace d3d8::kit
