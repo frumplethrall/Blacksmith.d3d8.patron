@@ -18,10 +18,16 @@ BUNDLE          := $(BUILD)/$(PATRON_NAME).patron
 BUNDLE_BIN      := $(BUNDLE)/Contents/MacOS/$(PATRON_NAME)
 
 HOST_CXX_SRCS := src/p_d3d8_caps.cpp src/p_d3d8_convert.cpp src/p_d3d8_device.cpp \
-                 src/p_d3d8_resources.cpp src/p_d3d8_rpc.cpp src/p_d3d8_patron.cpp
-HOST_OBJS     := $(patsubst src/%.cpp,$(OBJ)/%.o,$(HOST_CXX_SRCS))
+                 src/p_d3d8_resources.cpp src/p_d3d8_shaders.cpp src/p_d3d8_rpc.cpp \
+                 src/p_d3d8_patron.cpp
+KIT_CXX_SRCS  := kit_d3d8/p_d3d8_kit_vdecl.cpp kit_d3d8/p_d3d8_kit_util.cpp \
+                 kit_d3d8/p_d3d8_kit_vs11.cpp kit_d3d8/p_d3d8_kit_ps1x.cpp \
+                 kit_d3d8/p_d3d8_kit_ps1x_tex.cpp kit_d3d8/p_d3d8_kit_ffp_vs.cpp \
+                 kit_d3d8/p_d3d8_kit_ffp_fs.cpp kit_d3d8/p_d3d8_kit.cpp
+HOST_OBJS     := $(patsubst src/%.cpp,$(OBJ)/%.o,$(HOST_CXX_SRCS)) \
+                 $(patsubst kit_d3d8/%.cpp,$(OBJ)/%.o,$(KIT_CXX_SRCS))
 ENTRY_OBJ     := $(OBJ)/p_entry_$(PATRON_NAME).o
-HOST_CXXFLAGS := $(BS_PATRON_CXXFLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -Iinclude -Isrc
+HOST_CXXFLAGS := $(BS_PATRON_CXXFLAGS) -fno-exceptions -fno-rtti -fno-threadsafe-statics -Iinclude -Isrc -Ikit_d3d8
 
 PE_DIR        := wine/d3d8_pe
 PE_CXX_SRCS   := $(PE_DIR)/d3d8_pe_bridge.cpp $(PE_DIR)/d3d8_pe_conv.cpp \
@@ -49,6 +55,9 @@ $(BUILD) $(OBJ):
 	@mkdir -p $@
 
 $(OBJ)/%.o: src/%.cpp | $(OBJ)
+	$(BS_CXX) $(HOST_CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJ)/%.o: kit_d3d8/%.cpp | $(OBJ)
 	$(BS_CXX) $(HOST_CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(ENTRY_OBJ): $(BS_SDK_ENTRY_C_MK) | $(OBJ)
