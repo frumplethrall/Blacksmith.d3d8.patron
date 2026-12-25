@@ -105,4 +105,102 @@ void ShaderMgr::release_lib(bs_lib_id &lid) const noexcept {
     lid = {};
 }
 
+int ShaderMgr::create_vs(const p_d3d8_wire_vs_create_req_t &req,
+                         p_d3d8_wire_res_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.decl_ptr == 0ull || req.decl_dwords == 0u || req.decl_dwords > 512u) {
+        return P_D3D8_ERR_INVALID;
+    }
+    VsSlot slot{};
+    slot.dev_h = req.dev_h;
+    const auto *decl_p = reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(req.decl_ptr));
+    if (!kit_.decode_vdecl(decl_p, req.decl_dwords, slot.decl)) return P_D3D8_ERR_INVALID;
+    if (req.func_ptr != 0ull) {
+        if (req.func_dwords < 2u || req.func_dwords > 1024u) return P_D3D8_ERR_INVALID;
+        const auto *fp = reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(req.func_ptr));
+        AirModule air;
+        int rc = kit_.compile_vs11(slot.decl, fp, req.func_dwords, 0u, air);
+        if (rc != P_D3D8_OK) return rc;
+        slot.lib = submit_air_lib(air.air);
+        if (!BS_LIB_ID_IS_VALID(slot.lib)) return P_D3D8_ERR_INVALID;
+        slot.has_func = true;
+    }
+    LockGuard g(&lock_);
+    DevShaderBank *bank = impl_->ensure_bank(req.dev_h);
+    if (!bank) {
+        release_lib(slot.lib);
+        return P_D3D8_ERR_NOMEM;
+    }
+    slot.handle = 0x10000001u | ((++impl_->next_vs) << 1u);
+    for (uint32_t c = 0u; c < slot.decl.const_count; ++c) {
+        uint32_t reg = slot.decl.consts[c].reg;
+        if (reg < kMaxVsConsts) {
+            bs_mem_copy(nullptr, bank->vs_c + reg * 4u, 16u, slot.decl.consts[c].val, 16u);
+        }
+    }
+    size_t prev = impl_->vs_slots.size();
+    impl_->vs_slots.push_back(slot);
+    if (impl_->vs_slots.size() == prev) {
+        release_lib(slot.lib);
+        return P_D3D8_ERR_NOMEM;
+    }
+    out.handle = slot.handle;
+    return P_D3D8_OK;
+}
+
+int ShaderMgr::destroy_vs(uint32_t dev_h, uint32_t vs_h) noexcept {
+    if (!impl_) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    for (size_t i = 0u; i < impl_->vs_slots.size(); ++i) {
+        if (impl_->vs_slots[i].dev_h == dev_h && impl_->vs_slots[i].handle == vs_h) {
+            release_lib(impl_->vs_slots[i].lib);
+            impl_->vs_slots[i] = impl_->vs_slots[impl_->vs_slots.size() - 1u];
+            impl_->vs_slots.pop_back();
+            if (DevShaderBank *b = impl_->find_bank(dev_h); b && b->active_vs == vs_h) {
+                b->active_vs = 0u;
+            }
+            return P_D3D8_OK;
+        }
+    }
+    return P_D3D8_ERR_INVALID;
+}
+
+int ShaderMgr::create_ps(const p_d3d8_wire_ps_create_req_t &req,
+                         p_d3d8_wire_res_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.func_ptr == 0ull || req.func_dwords < 2u || req.func_dwords > 1024u) {
+        return P_D3D8_ERR_INVALID;
+    }
+    const auto *fp = reinterpret_cast<const uint32_t *>(static_cast<uintptr_t>(req.func_ptr));
+    FfpKey tail{};
+    AirModule air;
+    int rc = kit_.compile_ps1x(fp, req.func_dwords, tail, air);
+    if (rc != P_D3D8_OK) return rc;
+    bs_lib_id lid = submit_air_lib(air.air);
+    if (!BS_LIB_ID_IS_VALID(lid)) return P_D3D8_ERR_INVALID;
+    LockGuard g(&lock_);
+    if (!impl_->ensure_bank(req.dev_h)) {
+        release_lib(lid);
+        return P_D3D8_ERR_NOMEM;
+    }
+    PsSlot slot{};
+    slot.dev_h = req.dev_h;
+    slot.handle = 0x20000001u | ((++impl_->next_ps) << 1u);
+    slot.lib = lid;
+    slot.code.resize(req.func_dwords);
+    if (slot.code.size() == req.func_dwords) {
+        bs_mem_copy(nullptr, slot.code.data(), req.func_dwords * 4u, fp, req.func_dwords * 4u);
+    }
+    size_t prev = impl_->ps_slots.size();
+    impl_->ps_slots.push_back(static_cast<PsSlot &&>(slot));
+    if (impl_->ps_slots.size() == prev) {
+        release_lib(lid);
+        return P_D3D8_ERR_NOMEM;
+    }
+    out.handle = impl_->ps_slots[prev].handle;
+    return P_D3D8_OK;
+}
+
 } // namespace d3d8
