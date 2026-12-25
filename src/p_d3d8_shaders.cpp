@@ -395,4 +395,76 @@ int ShaderMgr::ensure_ffp_pair(const FfpKey &key, LibPair &out) noexcept {
     return P_D3D8_OK;
 }
 
+int ShaderMgr::warm_shaders(const p_d3d8_wire_shader_warm_req_t &req,
+                            p_d3d8_wire_status_rep_t &out) noexcept {
+    bs_mem::zero_obj(out);
+    if (!impl_ || !devs_ || !devs_->has_device(req.dev_h)) return P_D3D8_ERR_INVALID;
+    if (req.warm_kind == 0u) {
+        int rc = ensure_util_libs();
+        out.status = rc;
+        out.value = (rc == P_D3D8_OK) ? (kUtilCount * 2u) : 0u;
+        return rc;
+    }
+    if (req.warm_kind == 1u) {
+        FfpKey key{};
+        key.fvf = req.fvf;
+        uint32_t lc = req.light_count > kMaxLights ? kMaxLights : req.light_count;
+        key.light_mask = (lc > 0u) ? ((1u << lc) - 1u) : 0u;
+        key.lighting = (req.flags & 1u) != 0u ? 1u : 0u;
+        key.specular_en = (req.flags & 2u) != 0u ? 1u : 0u;
+        key.alpha_test_en = (req.flags & 4u) != 0u ? 1u : 0u;
+        key.fog_en = (req.flags & 8u) != 0u ? 1u : 0u;
+        key.point_sprite = (req.flags & 16u) != 0u ? 1u : 0u;
+        key.clip_mask = (req.flags & 32u) != 0u ? 1u : 0u;
+        key.normalize_n = 1u;
+        key.color_vertex = 1u;
+        key.alpha_func = static_cast<uint8_t>(req.alpha_func);
+        key.vtx_fog_mode = static_cast<uint8_t>(req.fog_mode & 0xFu);
+        key.tbl_fog_mode = static_cast<uint8_t>((req.fog_mode >> 4u) & 0xFu);
+        uint32_t sc = req.stage_count > kMaxStages ? kMaxStages : req.stage_count;
+        key.stage_count = static_cast<uint8_t>(sc);
+        for (uint32_t s = 0u; s < sc; ++s) {
+            key.stages[s].color_op = (s == 0u) ? 4u : 7u; /* MODULATE, then ADD */
+            key.stages[s].color_arg1 = 2u; /* TEXTURE */
+            key.stages[s].color_arg2 = 1u; /* CURRENT */
+            key.stages[s].alpha_op = 2u;   /* SELECTARG1 */
+            key.stages[s].alpha_arg1 = 2u;
+            key.stages[s].tex_coord_idx = static_cast<uint8_t>(s);
+        }
+        LibPair pair{};
+        int rc = ensure_ffp_pair(key, pair);
+        out.status = rc;
+        out.value = (rc == P_D3D8_OK) ? 2u : 0u;
+        return rc;
+    }
+    return P_D3D8_ERR_INVALID;
+}
+
+void ShaderMgr::destroy_device_shaders(uint32_t dev_h) noexcept {
+    if (!impl_) return;
+    LockGuard g(&lock_);
+    for (size_t i = impl_->vs_slots.size(); i > 0u; --i) {
+        if (impl_->vs_slots[i - 1u].dev_h == dev_h) {
+            release_lib(impl_->vs_slots[i - 1u].lib);
+            impl_->vs_slots[i - 1u] = impl_->vs_slots[impl_->vs_slots.size() - 1u];
+            impl_->vs_slots.pop_back();
+        }
+    }
+    for (size_t i = impl_->ps_slots.size(); i > 0u; --i) {
+        if (impl_->ps_slots[i - 1u].dev_h == dev_h) {
+            release_lib(impl_->ps_slots[i - 1u].lib);
+            if (i < impl_->ps_slots.size()) {
+                impl_->ps_slots[i - 1u] = static_cast<PsSlot &&>(impl_->ps_slots[impl_->ps_slots.size() - 1u]);
+            }
+            impl_->ps_slots.pop_back();
+        }
+    }
+    for (size_t i = impl_->banks.size(); i > 0u; --i) {
+        if (impl_->banks[i - 1u].dev_h == dev_h) {
+            impl_->banks[i - 1u] = impl_->banks[impl_->banks.size() - 1u];
+            impl_->banks.pop_back();
+        }
+    }
+}
+
 } // namespace d3d8
