@@ -15,11 +15,13 @@ namespace d3d8 {
 
 class CapsOracle;
 class DeviceMgr;
+class ResourceMgr;
 
 struct RpcDeps {
     uint64_t          temper_gpu_bytes;
     const CapsOracle *caps;
     DeviceMgr        *devs;
+    ResourceMgr      *res;
 };
 
 struct RpcCall {
@@ -38,6 +40,7 @@ public:
     const bs_guest_rpc_service_v1_t *service() const noexcept;
     const CapsOracle *caps() const noexcept { return caps_; }
     DeviceMgr *devs() const noexcept { return devs_; }
+    ResourceMgr *res() const noexcept { return res_; }
     int handle_ping(const p_d3d8_wire_ping_req_t *req,
                     p_d3d8_wire_ping_rep_t *out) const noexcept;
     int handle_batch_noop(const p_d3d8_wire_noop_req_t *req) noexcept;
@@ -56,6 +59,7 @@ private:
     uint64_t                  temper_gpu_bytes_;
     const CapsOracle         *caps_;
     DeviceMgr                *devs_;
+    ResourceMgr              *res_;
     uint32_t                  batch_noops_;
 };
 

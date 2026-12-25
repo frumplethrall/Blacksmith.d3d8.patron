@@ -5,6 +5,7 @@
 #include "p_d3d8_rpc.hpp"
 #include "p_d3d8_caps.hpp"
 #include "p_d3d8_device.hpp"
+#include "p_d3d8_resources.hpp"
 
 #include "bs_bellows_mem_cpp.hpp"
 #include "bs_forge_services_contract.h"
@@ -141,6 +142,63 @@ int op_get_gamma(RpcRouter &r, const RpcCall &call) noexcept {
     return BS_FORGE_OK;
 }
 
+template <typename Req, typename Rep, int (ResourceMgr::*Fn)(const Req &, Rep &) noexcept>
+int op_res_rr(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    Req req;
+    Rep rep;
+    bs_mem::zero_obj(rep);
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    (r.res()->*Fn)(req, rep);
+    bs_mem::copy_obj(*static_cast<Rep *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(Rep));
+    return BS_FORGE_OK;
+}
+
+template <typename Req, int (ResourceMgr::*Fn)(const Req &) noexcept>
+int op_res_st(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    Req req;
+    bs_mem::copy_obj(req, *static_cast<const Req *>(call.in_buf));
+    return write_status(call, (r.res()->*Fn)(req), 0u);
+}
+
+int op_buf_destroy(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    return write_status(call, r.res()->destroy_buf(req.dev_h, req.obj_h), 0u);
+}
+
+int op_tex_destroy(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    return write_status(call, r.res()->destroy_tex(req.dev_h, req.obj_h), 0u);
+}
+
+int op_pal_get(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    p_d3d8_wire_palette_t rep;
+    bs_mem::zero_obj(rep);
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    rep.reserved = static_cast<uint32_t>(r.res()->get_palette(req.dev_h, req.obj_h, rep));
+    bs_mem::copy_obj(*static_cast<p_d3d8_wire_palette_t *>(call.out_buf), rep);
+    if (call.out_len) *call.out_len = static_cast<uint32_t>(sizeof(rep));
+    return BS_FORGE_OK;
+}
+
+int op_pal_bind(RpcRouter &r, const RpcCall &call) noexcept {
+    if (!r.res()) return BS_FORGE_ERR_INVALID;
+    p_d3d8_wire_handle_req_t req;
+    bs_mem::copy_obj(req, *static_cast<const p_d3d8_wire_handle_req_t *>(call.in_buf));
+    uint32_t cur = 0u;
+    uint32_t do_set = (req.obj_h == 0xFFFFFFFFu) ? 0u : 1u;
+    int rc = r.res()->bind_palette(req.dev_h, req.obj_h, do_set, cur);
+    return write_status(call, rc, cur);
+}
+
 template <typename Req, typename Rep>
 constexpr RpcSlot make_slot(RpcHandlerFn fn) noexcept {
     return {static_cast<uint32_t>(sizeof(Req)), static_cast<uint32_t>(sizeof(Rep)), fn};
@@ -189,6 +247,28 @@ constexpr std::array<RpcSlot, P_D3D8_OP_MAX> make_rpc_table() noexcept {
         make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_sc_destroy);
     tbl[P_D3D8_OP_SWAPCHAIN_PRESENT] = make_slot<p_d3d8_wire_present_req_t, p_d3d8_wire_status_rep_t>(
         &op_dev_st<p_d3d8_wire_present_req_t, &DeviceMgr::present>);
+    tbl[P_D3D8_OP_BUF_CREATE] = make_slot<p_d3d8_wire_buf_create_req_t, p_d3d8_wire_res_rep_t>(
+        &op_res_rr<p_d3d8_wire_buf_create_req_t, p_d3d8_wire_res_rep_t, &ResourceMgr::create_buf>);
+    tbl[P_D3D8_OP_BUF_DESTROY] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_buf_destroy);
+    tbl[P_D3D8_OP_BUF_UPLOAD] = make_slot<p_d3d8_wire_buf_upload_req_t, p_d3d8_wire_status_rep_t>(
+        &op_res_st<p_d3d8_wire_buf_upload_req_t, &ResourceMgr::upload_buf>);
+    tbl[P_D3D8_OP_TEX_CREATE] = make_slot<p_d3d8_wire_tex_create_req_t, p_d3d8_wire_res_rep_t>(
+        &op_res_rr<p_d3d8_wire_tex_create_req_t, p_d3d8_wire_res_rep_t, &ResourceMgr::create_tex>);
+    tbl[P_D3D8_OP_TEX_DESTROY] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_tex_destroy);
+    tbl[P_D3D8_OP_TEX_UPLOAD] = make_slot<p_d3d8_wire_tex_upload_req_t, p_d3d8_wire_status_rep_t>(
+        &op_res_st<p_d3d8_wire_tex_upload_req_t, &ResourceMgr::upload_tex>);
+    tbl[P_D3D8_OP_TEX_COPY_RECTS] = make_slot<p_d3d8_wire_tex_copy_req_t, p_d3d8_wire_status_rep_t>(
+        &op_res_st<p_d3d8_wire_tex_copy_req_t, &ResourceMgr::copy_rects>);
+    tbl[P_D3D8_OP_PALETTE_SET] = make_slot<p_d3d8_wire_palette_t, p_d3d8_wire_status_rep_t>(
+        &op_res_st<p_d3d8_wire_palette_t, &ResourceMgr::set_palette>);
+    tbl[P_D3D8_OP_PALETTE_GET] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_palette_t>(&op_pal_get);
+    tbl[P_D3D8_OP_PALETTE_BIND] =
+        make_slot<p_d3d8_wire_handle_req_t, p_d3d8_wire_status_rep_t>(&op_pal_bind);
+    tbl[P_D3D8_OP_RT_SET] = make_slot<p_d3d8_wire_rt_set_req_t, p_d3d8_wire_status_rep_t>(
+        &op_res_st<p_d3d8_wire_rt_set_req_t, &ResourceMgr::set_rt>);
     return tbl;
 }
 
@@ -198,7 +278,7 @@ constexpr auto kRpcTable = make_rpc_table();
 
 RpcRouter::RpcRouter(const RpcDeps &deps) noexcept
     : svc_{}, lock_(BS_LOCK_INIT), temper_gpu_bytes_(deps.temper_gpu_bytes),
-      caps_(deps.caps), devs_(deps.devs), batch_noops_(0u) {
+      caps_(deps.caps), devs_(deps.devs), res_(deps.res), batch_noops_(0u) {
     svc_.size = static_cast<uint32_t>(sizeof(svc_));
     svc_.abi_version = BS_GUEST_RPC_ABI_V1;
     svc_.ctx = this;
