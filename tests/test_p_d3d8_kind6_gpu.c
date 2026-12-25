@@ -354,6 +354,94 @@ static int check_pinned_rt_and_bb_readback(const bs_guest_rpc_service_v1_t *rpc,
     return 0;
 }
 
+static int check_decl_multistream_discard(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    static const uint32_t kDeclMs[] = {
+        0x20000000u, 0x40020000u, 0x20000001u, 0x40040005u, 0xFFFFFFFFu,
+    };
+    p_d3d8_wire_vs_create_req_t q1 = {(uint64_t)(uintptr_t)kDeclMs, 0ull, dev_h, 5u, 0u, 0u};
+    p_d3d8_wire_buf_create_req_t b0q = {dev_h, 128u, 0u, 0u, 0u, P_D3D8_POOL_DEFAULT, 0u, 0u};
+    p_d3d8_wire_buf_create_req_t b1q = {dev_h, 64u, 0u, 0u, 0u, P_D3D8_POOL_DEFAULT, 0u, 0u};
+    p_d3d8_wire_res_rep_t vs1, vb0, vb1;
+    p_d3d8_wire_status_rep_t st;
+    if (rpc_do(rpc, P_D3D8_OP_VS_CREATE, &q1, sizeof(q1), &vs1, sizeof(vs1)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &b0q, sizeof(b0q), &vb0, sizeof(vb0)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_BUF_CREATE, &b1q, sizeof(b1q), &vb1, sizeof(vb1)) != 0) return 80;
+    float pos[18] = {-1,-1,0.5f, 0,-1,0.5f, -1,3,0.5f, 0,-1,0.5f, 2,-1,0.5f, 0,3,0.5f};
+    uint32_t grn[3] = {0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u};
+    uint32_t red[6] = {0u, 0u, 0u, 0xFFFF0000u, 0xFFFF0000u, 0xFFFF0000u};
+    p_d3d8_wire_buf_upload_req_t u0 = {(uint64_t)(uintptr_t)pos, dev_h, vb0.handle, 0u, 72u, 0u, 0u};
+    p_d3d8_wire_buf_upload_req_t u1 = {(uint64_t)(uintptr_t)grn, dev_h, vb1.handle, 0u, 12u, P_D3D8_LOCK_DISCARD, 0u};
+    p_d3d8_wire_buf_upload_req_t u2 = {(uint64_t)(uintptr_t)red, dev_h, vb1.handle, 0u, 24u, P_D3D8_LOCK_DISCARD, 0u};
+    p_d3d8_wire_stream_req_t s0 = {dev_h, 0u, vb0.handle, 12u}, s1 = {dev_h, 1u, vb1.handle, 4u}, sr;
+    p_d3d8_wire_handle_req_t h1 = {dev_h, vs1.handle}, dh = {dev_h, 0u};
+    p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 1u, 0xFF000000u, 1.0f, 0u};
+    p_d3d8_wire_draw_req_t d0 = {dev_h, 4u, 0u, 1u, 0u, 0u, 0u, 0u};
+    p_d3d8_wire_draw_req_t d1 = {dev_h, 4u, 3u, 1u, 0u, 0u, 0u, 0u};
+    int fail = set_rs(rpc, dev_h, 22u, 1u) || set_rs(rpc, dev_h, 7u, 0u) ||
+               set_rs(rpc, dev_h, 27u, 0u) || set_rs(rpc, dev_h, 137u, 0u) ||
+               rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &u0, sizeof(u0), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &u1, sizeof(u1), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_STREAM_SET, &s0, sizeof(s0), &sr, sizeof(sr)) ||
+               rpc_do(rpc, P_D3D8_OP_STREAM_SET, &s1, sizeof(s1), &sr, sizeof(sr)) ||
+               rpc_do(rpc, P_D3D8_OP_VS_BIND, &h1, sizeof(h1), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_PS_BIND, &dh, sizeof(dh), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_DRAW_PRIM, &d0, sizeof(d0), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+               rpc_do(rpc, P_D3D8_OP_BUF_UPLOAD, &u2, sizeof(u2), &st, sizeof(st)) ||
+               rpc_do(rpc, P_D3D8_OP_DRAW_PRIM, &d1, sizeof(d1), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+               rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st));
+    uint8_t fb[64u * 64u * 4u];
+    p_d3d8_wire_readback_req_t rq = {(uint64_t)(uintptr_t)fb, dev_h, 64u, 64u, 256u, (uint32_t)sizeof(fb), 0u};
+    if (!fail && (rpc_do(rpc, P_D3D8_OP_READBACK_RT, &rq, sizeof(rq), &st, sizeof(st)) || st.status != P_D3D8_OK))
+        fail = 82;
+    const uint8_t *lp = &fb[(32u * 64u + 16u) * 4u], *rp = &fb[(32u * 64u + 48u) * 4u];
+    if (!fail && (!near_u8(lp[1], 255, 2) || !near_u8(lp[2], 0, 2) || !near_u8(rp[1], 0, 2) || !near_u8(rp[2], 255, 2)))
+        fail = 83;
+    p_d3d8_wire_handle_req_t b0d = {dev_h, vb0.handle}, b1d = {dev_h, vb1.handle};
+    (void)rpc_do(rpc, P_D3D8_OP_VS_DESTROY, &h1, sizeof(h1), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &b0d, sizeof(b0d), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_BUF_DESTROY, &b1d, sizeof(b1d), &st, sizeof(st));
+    return fail ? (fail == 1 ? 81 : fail) : 0;
+}
+
+static int check_decl_rhw_and_vs11_ffp(const bs_guest_rpc_service_v1_t *rpc, uint32_t dev_h) {
+    static const uint32_t kDeclRhw[] = {0x20000000u, 0x40030000u, 0xFFFFFFFFu};
+    static const uint32_t kVs[] = {P_D3D8_VS_1_1_TOKEN, 1u, 0xC00F0000u, 0x90E40000u, 0x0000FFFFu};
+    p_d3d8_wire_vs_create_req_t q2 = {(uint64_t)(uintptr_t)kDeclRhw, 0ull, dev_h, 3u, 0u, 0u};
+    p_d3d8_wire_vs_create_req_t q3 = {(uint64_t)(uintptr_t)kDeclRhw, (uint64_t)(uintptr_t)kVs, dev_h, 3u, 5u, 0u};
+    p_d3d8_wire_res_rep_t vs2, vs3;
+    p_d3d8_wire_status_rep_t st;
+    if (rpc_do(rpc, P_D3D8_OP_VS_CREATE, &q2, sizeof(q2), &vs2, sizeof(vs2)) != 0 ||
+        rpc_do(rpc, P_D3D8_OP_VS_CREATE, &q3, sizeof(q3), &vs3, sizeof(vs3)) != 0) return 84;
+    p_d3d8_wire_tss_req_t ts[4] = {{dev_h, 0u, 1u, 2u}, {dev_h, 0u, 2u, 3u}, {dev_h, 0u, 4u, 1u}, {dev_h, 0u, 5u, 2u}};
+    for (int k = 0; k < 4; ++k) (void)rpc_do(rpc, P_D3D8_OP_TSS_SET, &ts[k], sizeof(ts[k]), &st, sizeof(st));
+    float rhw[12] = {-10,-10,0.5f,1, 140,-10,0.5f,1, -10,140,0.5f,1};
+    float ndc[12] = {-1,-1,0.5f,1, 3,-1,0.5f,1, -1,3,0.5f,1};
+    p_d3d8_wire_draw_up_req_t up2 = {(uint64_t)(uintptr_t)rhw, 0ull, dev_h, 4u, 1u, 16u, 0u, 3u, 0u, 48u, 0u, 0u};
+    p_d3d8_wire_draw_up_req_t up3 = {(uint64_t)(uintptr_t)ndc, 0ull, dev_h, 4u, 1u, 16u, 0u, 3u, 0u, 48u, 0u, 0u};
+    p_d3d8_wire_handle_req_t h2 = {dev_h, vs2.handle}, h3 = {dev_h, vs3.handle}, dh = {dev_h, 0u};
+    p_d3d8_wire_clear_req_t cl = {0ull, dev_h, 0u, 1u, 0xFF000000u, 1.0f, 0u};
+    uint8_t px[4] = {0u, 0u, 0u, 0u};
+    int rc = 0;
+    if (set_rs(rpc, dev_h, 60u, 0xFF336699u) || rpc_do(rpc, P_D3D8_OP_VS_BIND, &h2, sizeof(h2), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up2, sizeof(up2), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) || readback_center(rpc, dev_h, px) ||
+        !near_u8(px[0], 0x99, 2) || !near_u8(px[1], 0x66, 2) || !near_u8(px[2], 0x33, 2)) rc = 85;
+    if (!rc && (set_rs(rpc, dev_h, 60u, 0xFFCC4488u) ||
+        rpc_do(rpc, P_D3D8_OP_VS_BIND, &h3, sizeof(h3), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_BEGIN, &dh, sizeof(dh), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_CLEAR, &cl, sizeof(cl), &st, sizeof(st)) ||
+        rpc_do(rpc, P_D3D8_OP_DRAW_PRIM_UP, &up3, sizeof(up3), &st, sizeof(st)) || st.status != P_D3D8_OK ||
+        rpc_do(rpc, P_D3D8_OP_SCENE_END, &dh, sizeof(dh), &st, sizeof(st)) || readback_center(rpc, dev_h, px) ||
+        !near_u8(px[0], 0x88, 2) || !near_u8(px[1], 0x44, 2) || !near_u8(px[2], 0xCC, 2))) rc = 86;
+    (void)rpc_do(rpc, P_D3D8_OP_VS_DESTROY, &h2, sizeof(h2), &st, sizeof(st));
+    (void)rpc_do(rpc, P_D3D8_OP_VS_DESTROY, &h3, sizeof(h3), &st, sizeof(st));
+    return rc;
+}
+
 int main(int argc, char **argv) {
     const char *bundle = (argc > 1) ? argv[1] : "build/d3d8.patron";
     bs_host_create_info_t info;
@@ -397,6 +485,8 @@ int main(int argc, char **argv) {
     if (rc == 0) rc = check_proc_and_patch(rpc, dev.dev_h);
     if (rc == 0) rc = check_unbound_draw_and_sc_lifecycle(rpc, dev.dev_h, &cr.pp);
     if (rc == 0) rc = check_pinned_rt_and_bb_readback(rpc, dev.dev_h, dev.bb_h, &cr.pp);
+    if (rc == 0) rc = check_decl_multistream_discard(rpc, dev.dev_h);
+    if (rc == 0) rc = check_decl_rhw_and_vs11_ffp(rpc, dev.dev_h);
     p_d3d8_wire_handle_req_t dh = {dev.dev_h, 0u};
     p_d3d8_wire_status_rep_t st;
     if (dev.dev_h) (void)rpc_do(rpc, P_D3D8_OP_DEV_DESTROY, &dh, sizeof(dh), &st, sizeof(st));
